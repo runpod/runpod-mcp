@@ -15,8 +15,8 @@ importers:
         specifier: ^1.7.0
         version: 1.20.2
       '@runpod/plugin-knowledge':
-        specifier: 2.3.0
-        version: 2.3.0
+        specifier: 2.4.1
+        version: 2.4.1
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -519,8 +519,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@runpod/plugin-knowledge@2.3.0':
-    resolution: {integrity: sha512-Q6ljK7mvZTJIaQv+jl622CB4AB0aElbB6YTiJwSosb3We/KU7mOYzeh96rPzUDoawv2J3K/lMAiFO6/Y4z6UnA==}
+  '@runpod/plugin-knowledge@2.4.1':
+    resolution: {integrity: sha512-4d9XBBuGzYcEJFBmDMFtd2r7uxq3x4BvgjZbV7HxUBor44KOY3DhJvl2FDWBj0UIAR5fjlccq2CGBZqexXbNVQ==}
     engines: {node: '>=20.10'}
 
   '@runpod/typescript-api-sdk@0.10.0':
@@ -2191,7 +2191,7 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.52.5':
     optional: true
 
-  '@runpod/plugin-knowledge@2.3.0': {}
+  '@runpod/plugin-knowledge@2.4.1': {}
 
   '@runpod/typescript-api-sdk@0.10.0':
     dependencies:
