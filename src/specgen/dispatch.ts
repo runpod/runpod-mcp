@@ -35,6 +35,10 @@ export interface ToolResult {
   payload: unknown;
   /** Internal delivery evidence for recovery hints; never sent to MCP clients. */
   requestDelivery?: 'not_sent' | 'uncertain';
+  /** Internal phase evidence: set by a multi-call tool whose failure came
+   *  before any step with an effect, so the recovery hint does not call it a
+   *  possibly-applied write. Never sent to MCP clients. */
+  beforeEffect?: true;
 }
 
 // Argument-shape gate, shared by every tool on the server. Two checks, both
