@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Runpod documentation
+    url: https://docs.runpod.io/
+    about: How the platform works, API reference and guides.
+  - name: Runpod Discord
+    url: https://discord.gg/pJ3P2DbUUq
+    about: Questions about using Runpod, and help from the community.
+  - name: Report a security vulnerability
+    url: https://github.com/runpod/runpod-mcp/blob/main/SECURITY.md
+    about: Email security@runpod.io instead of opening a public issue.

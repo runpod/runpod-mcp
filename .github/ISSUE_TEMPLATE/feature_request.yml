@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest a change to the Runpod MCP server
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Most tools are generated from the Runpod REST v2 OpenAPI spec, so a missing operation usually
+        arrives here once the API ships it. Tell us what you are trying to do and we will route it.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to get an agent to do, and what makes it hard or impossible today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: The tool, argument or behavior you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Workarounds you are using now, and why they fall short.

@@ -1,0 +1,73 @@
+name: Bug report
+description: Something in the Runpod MCP server does not work as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste an API key, a token or a full request header into this issue. MCP client logs often
+        carry credentials, so redact before pasting.
+        Suspected vulnerabilities go to security@runpod.io, not here: see [SECURITY.md](https://github.com/runpod/runpod-mcp/blob/main/SECURITY.md).
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How you run the server
+      options:
+        - Hosted, mcp.runpod.io
+        - Local stdio, npx @runpod/mcp-server
+        - Local stdio, a build from this repository
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: server-version
+    attributes:
+      label: Server version
+      description: The version of `@runpod/mcp-server`. Leave it as "hosted" if you use mcp.runpod.io.
+    validations:
+      required: true
+
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      description: The client and its version, for example Claude Code 2.1.4, Claude Desktop, Cursor.
+    validations:
+      required: true
+
+  - type: input
+    id: tool
+    attributes:
+      label: Tool
+      description: The tool that misbehaves, for example create-pod. Leave empty if the problem is the connection itself.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what you got instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The prompt or tool call that triggers it, and the arguments you passed, with credentials removed.
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Error output
+      description: The error the client showed, or the server log lines around it, with credentials removed.
+      render: text
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Whether it is reproducible, when it started, what you have already tried.
