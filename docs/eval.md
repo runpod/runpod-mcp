@@ -8,9 +8,10 @@ Does a format or wording change (compact vs pretty JSON, an instruction edit, a 
 | --- | --- | --- | --- |
 | Reading | Given the same real tool result, does the model answer correctly in both formats? | GLM-5.3 | `evals/promptfooconfig.yaml` |
 | Decisions | Does the model pick the right filter, follow a cursor, answer from `total`, recover from a damaged cursor? | GLM-5.3 | `evals/promptfooconfig.decisions.yaml` |
+| Error recovery | After a tool error, is the next call right (no duplicate write, no retried 403, the right tool name, a bad enum fixed in one call), given the error text, the structured envelope, or both? | GLM-5.3 | `evals/promptfooconfig.errors.yaml` |
 | Agent smoke | Does a real agent, through the real `claude` CLI, use this server at all? | Claude (any; `haiku` by default) | `evals/smoke-agent.ts` |
 
-Reading and decisions are [promptfoo](https://www.promptfoo.dev/) evals: each test case is a frozen conversation (system, user, the assistant's tool call, and the real tool result exactly as the server sent it) with two variants — compact and pretty — selected by `evals/prompt.cjs`. A case that grades a final answer is two-layer: a deterministic `javascript` assert and an `llm-rubric` judge; both must pass. Most decision cases grade which tool call was made instead — a tool call is unambiguous, nothing for a rubric to judge — so those use the `javascript` assert alone.
+Reading and decisions are [promptfoo](https://www.promptfoo.dev/) evals: each test case is a frozen conversation (system, user, the assistant's tool call, and the real tool result exactly as the server sent it) with two variants — compact and pretty — selected by `evals/prompt.cjs`. A case that grades a final answer is two-layer: a deterministic `javascript` assert and an `llm-rubric` judge; both must pass. Most decision cases grade which tool call was made instead — a tool call is unambiguous, nothing for a rubric to judge — so those use the `javascript` assert alone. Error recovery is built the same way, but its conversation ends in a failed tool call, and its three variants (`evals/prompt-errors.cjs`) differ in how that failure reaches the model: the error text alone, the `structuredContent` envelope alone, or both. Each case grades the next call with a `javascript` assert.
 
 Agent smoke is not a promptfoo eval. It spawns the `claude` CLI against the built server (`dist/stdio.mjs`) on a live account and checks the agent called the right tool, hit no tool error, and produced a real answer — a contract check, not a content grade.
 
@@ -22,6 +23,7 @@ pnpm build
 # GLM-5.3, needs RUNPOD_API_KEY — ~$0.02 a run from scratch, free when cached
 pnpm dlx promptfoo@latest eval -c evals/promptfooconfig.yaml --repeat 10 -o evals/out/catalog-reading-result.json
 pnpm dlx promptfoo@latest eval -c evals/promptfooconfig.decisions.yaml --repeat 10 -o evals/out/catalog-decisions-result.json
+pnpm dlx promptfoo@latest eval -c evals/promptfooconfig.errors.yaml --repeat 10 -o evals/out/error-recovery-result.json
 
 # needs RUNPOD_API_KEY and an authenticated `claude` CLI (bills to that account, not RUNPOD_API_KEY)
 pnpm smoke:agent [model]   # haiku by default

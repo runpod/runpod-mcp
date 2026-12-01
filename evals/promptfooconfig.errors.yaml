@@ -1,0 +1,31 @@
+# After a tool error, does the agent's next call recover correctly — no
+# duplicate write, no retried 403, the right tool name, the enum fixed in one
+# call — with the legacy error text, the structured envelope, or both?
+# Run with: pnpm dlx promptfoo@latest eval -c evals/promptfooconfig.errors.yaml
+# --repeat 10 -o evals/out/error-recovery-result.json
+description: Error text vs structured envelope (error recovery)
+
+prompts:
+  - id: file://prompt-errors.cjs:text
+    label: text
+  - id: file://prompt-errors.cjs:envelope
+    label: envelope
+  - id: file://prompt-errors.cjs:both
+    label: both
+
+providers:
+  - id: openai:chat:glm-5.3
+    label: glm-5.3
+    config:
+      apiBaseUrl: https://api.runpod.ai/v2/b1dd8hy2hqo1nb/openai/v1
+      apiKeyEnvar: RUNPOD_API_KEY
+      temperature: 0
+      max_tokens: 4000
+      tools: file://tools/error-tools.json
+      # The next call is what's graded, so the model must be free to make one.
+      tool_choice: auto
+
+tests: file://tests/error-recovery.json
+
+evaluateOptions:
+  maxConcurrency: 20

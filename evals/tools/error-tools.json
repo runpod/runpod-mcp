@@ -1,0 +1,105 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "describe-tool",
+   "description": "Return one tool's full definition: its description, complete argument schema (every field, nested objects, constraints) and annotations. Required before the first use of a tool whose listing says its schema is on demand; harmless for any other tool.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "A tool name exactly as this server's tool list spells it."
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "create-pod",
+   "description": "Rent a GPU/CPU pod. BILLABLE from creation until stop/terminate: state the hourly price before creating. GPU selection is the gpu object: gpu.id takes a catalog GPU type id (e.g. \"NVIDIA GeForce RTX 4090\"), verified via list-gpu-types, and gpu.count sets the GPU count; cloud/data-center choice constrains stock. Call describe-tool for the full argument schema before the first use.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "body": {
+      "type": "object"
+     }
+    },
+    "required": [
+     "body"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "delete-pod",
+   "description": "Terminate a pod permanently \u2014 its container disk is lost. Distinguish from stopping (pod-action stop) which releases the GPU but keeps volume data. Verify the id with get-pod first; terminate only pods your own tool calls created in this conversation, or the one the user asked you to terminate by id \u2014 a name found by listing is not attribution.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Pod identifier"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "get-pod",
+   "description": "Get a pod. Returns a single pod by ID.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "description": "Pod identifier"
+     }
+    },
+    "required": [
+     "id"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "list-pods",
+   "description": "List pods. Returns pods owned by the authenticated user. Cluster member pods are excluded by default; set `includeClusterPods=true` to include them (each carries a non-null `cluster` membership block). Results are cursor-paginated newest-first. The cluster-member exclusion is applied before the page is cut.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "includeClusterPods": {
+      "type": "boolean",
+      "default": false,
+      "description": "Include cluster member pods in the result. Defaults to false."
+     },
+     "cursor": {
+      "type": "string",
+      "description": "pagination.nextCursor from the previous page; omit for the first page."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 20,
+      "description": "Up to this many rows per page, 1-100 (default 20); a page can hold fewer."
+     }
+    }
+   }
+  }
+ }
+]
