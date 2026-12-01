@@ -157,7 +157,10 @@ export const setEndpointGpus: CuratedTool = {
       if (!current.response.ok)
         return restError(current.response, current.error);
       if (!current.data?.gpu)
-        return badRequest('This endpoint does not have a GPU configuration.');
+        return badRequest(
+          'This endpoint does not have a GPU configuration.',
+          'rejected'
+        );
       const gpu: components['schemas']['UpdateEndpointGpuConfig'] = {
         ...selection,
         ...(args.gpuCount !== undefined

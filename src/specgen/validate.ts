@@ -17,6 +17,7 @@
 // whether the call proceeds.
 
 import type { ErrorObject, ValidateFunction } from 'ajv';
+import { boundedFields, boundedName, type FieldProblem } from './errors.js';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 
 export type SchemaValidationMode = 'off' | 'shadow' | 'enforce';
@@ -31,6 +32,9 @@ export function schemaValidationMode(
 export interface SchemaViolation {
   /** Dotted argument path, e.g. `body.action`; empty for the top level. */
   path: string;
+  /** `path` with every caller-chosen key replaced by `*`, for the structured
+   *  error envelope (see safeFieldPath). */
+  fieldPath: string;
   /** The JSON Schema keyword that failed (enum, type, maximum, required…). */
   keyword: string;
   message: string;
@@ -113,8 +117,60 @@ function removeAt(data: unknown, pointer: string): boolean {
 // which field, so the wrapper is noise to an agent.
 const WRAPPER_KEYWORDS = new Set(['if']);
 
-function toViolation(error: ErrorObject): SchemaViolation {
+// Every property name the schema declares, at any depth ($defs included).
+const declared = new WeakMap<object, Set<string>>();
+
+function declaredNames(schema: object): Set<string> {
+  let names = declared.get(schema);
+  if (!names) {
+    const found = new Set<string>();
+    const walk = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (node === null || typeof node !== 'object') return;
+      const record = node as Record<string, unknown>;
+      const properties = record.properties;
+      if (properties && typeof properties === 'object')
+        for (const name of Object.keys(properties)) found.add(name);
+      Object.values(record).forEach(walk);
+    };
+    walk(schema);
+    names = found;
+    declared.set(schema, names);
+  }
+  return names;
+}
+
+// The violation's location for the structured envelope, built only from
+// names the schema declares and array indices: a caller-chosen key (an `env`
+// map entry, an unknown nested property) becomes `*`, so the envelope never
+// echoes a string the server did not write. The one exception is an unknown
+// TOP-LEVEL argument, named (bounded) because naming it is the fix.
+function safeFieldPath(
+  error: ErrorObject,
+  base: string[],
+  names: Set<string>
+): string {
+  const safe = base.map((segment) =>
+    /^\d+$/.test(segment) || names.has(segment) ? segment : '*'
+  );
+  const params = error.params as Record<string, unknown>;
+  if (
+    error.keyword === 'required' &&
+    typeof params.missingProperty === 'string'
+  )
+    return [...safe, params.missingProperty].join('.');
+  if (
+    error.keyword === 'additionalProperties' &&
+    typeof params.additionalProperty === 'string' &&
+    !base.length
+  )
+    return boundedName(params.additionalProperty);
+  return safe.join('.');
+}
+
+function toViolation(error: ErrorObject, names: Set<string>): SchemaViolation {
   const base = pointerSegments(error.instancePath);
+  const fieldPath = safeFieldPath(error, base, names);
   let path = base.join('.');
   let message = error.message ?? 'is invalid';
   const params = error.params as Record<string, unknown>;
@@ -144,6 +200,7 @@ function toViolation(error: ErrorObject): SchemaViolation {
         : undefined;
   return {
     path,
+    fieldPath,
     keyword: error.keyword,
     message,
     ...(allowed ? { allowed } : {}),
@@ -177,9 +234,10 @@ export function schemaViolations(
         removed = removeAt(data, error.instancePath) || removed;
     }
     if (!removed) {
+      const names = declaredNames(schema);
       return errors
         .filter((e) => !WRAPPER_KEYWORDS.has(e.keyword))
-        .map(toViolation);
+        .map((e) => toViolation(e, names));
     }
   }
 }
@@ -187,6 +245,17 @@ export function schemaViolations(
 // Call-shape-only tools get the describe-tool pointer appended by the shared
 // recovery hint (server.ts), so it is not repeated here.
 export const INVALID_ARGUMENTS_HINT = 'Fix the listed fields and call again.';
+
+/** The envelope's field problems for a set of violations. */
+export function violationFields(violations: SchemaViolation[]): FieldProblem[] {
+  return boundedFields(
+    violations.map(({ fieldPath, keyword, allowed }) => ({
+      path: fieldPath,
+      keyword,
+      ...(allowed ? { allowed } : {}),
+    }))
+  );
+}
 
 export function invalidArgumentsPayload(violations: SchemaViolation[]) {
   return {

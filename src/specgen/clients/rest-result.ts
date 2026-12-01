@@ -1,5 +1,6 @@
 import type { ToolResult } from '../dispatch.js';
 import { withRateLimitHint } from '../../_shared/rate-limit.js';
+import { rateLimitMeta } from './http-error.js';
 
 /** Preserve status even when the API error has no body; attach quota guidance.
  *
@@ -13,6 +14,8 @@ export function restError(response: Response, error: unknown): ToolResult {
   return {
     ok: false,
     status: response.status,
+    upstream: true,
+    ...rateLimitMeta(response.status, response.headers),
     payload:
       response.status === 429
         ? withRateLimitHint(payload, response.headers)

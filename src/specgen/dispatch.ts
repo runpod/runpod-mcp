@@ -5,6 +5,7 @@
 import type { RunpodClient } from '@runpod/typescript-api-sdk';
 import type { GeneratedTool } from './generated/tools.gen.js';
 import { restError } from './clients/rest-result.js';
+import { boundedName, MAX_UNKNOWN_ARGS, type FailureMeta } from './errors.js';
 import {
   cursorError,
   isEmptyValue,
@@ -29,7 +30,9 @@ import {
 const STALE_SCHEMA_HINT =
   'If this disagrees with the schema you hold, your tool list may be cached from an earlier version of this server. Reconnect the Runpod MCP server (in Claude Code, /mcp) to refresh tools/list, then call again — do not retry variations of the same argument shape.';
 
-export interface ToolResult {
+/** A tool call's outcome. The FailureMeta fields describe a failure for the
+ *  structured error envelope (errors.ts); only `payload` is sent as text. */
+export interface ToolResult extends FailureMeta {
   ok: boolean;
   status: number;
   payload: unknown;
@@ -65,6 +68,11 @@ export function validateArguments(
     return {
       ok: false,
       status: 400,
+      errorCode: 'invalid_arguments',
+      // Required names come from the schema, so they are safe to echo.
+      details: {
+        fields: missing.map((name) => ({ path: name, keyword: 'required' })),
+      },
       payload: {
         error: `Missing required argument${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}`,
         expected: required,
@@ -83,6 +91,15 @@ export function validateArguments(
     return {
       ok: false,
       status: 400,
+      errorCode: 'invalid_arguments',
+      // The caller's own top-level key names, returned to the same caller and
+      // bounded: naming the wrong key is the fix. Never a value.
+      details: {
+        fields: unknown.slice(0, MAX_UNKNOWN_ARGS).map((name) => ({
+          path: boundedName(name),
+          keyword: 'additionalProperties',
+        })),
+      },
       payload: {
         error: `Unknown argument${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')}`,
         accepted: [...allowed],
@@ -178,6 +195,8 @@ export async function dispatchGeneratedTool(
     return {
       ok: false,
       status: 400,
+      errorCode: 'invalid_arguments',
+      details: { fields: [{ path: 'body', keyword: 'type' }] },
       payload: {
         error:
           'The body argument arrived as a string that is not valid JSON. Send body as an object.',

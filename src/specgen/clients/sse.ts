@@ -11,7 +11,7 @@ export type { LogEntry } from '@runpod/typescript-api-sdk';
 import { withRateLimitHint } from '../../_shared/rate-limit.js';
 import { redactSecretEnv } from '../redact.js';
 import { serializeResult } from '../serialize.js';
-import { HttpError, missingKeyError } from './http-error.js';
+import { HttpError, missingKeyError, rateLimitMeta } from './http-error.js';
 import { boundedFetch } from './bounded-fetch.js';
 
 export const LOG_STREAM_DEFAULT_WAIT_MS = 5_000;
@@ -95,7 +95,10 @@ export function createSseReader(
           response.status === 429
             ? withRateLimitHint({ error: body }, response.headers)
             : body,
-          { upstream: true }
+          {
+            upstream: true,
+            meta: rateLimitMeta(response.status, response.headers),
+          }
         );
       }
       streamEstablished = true;

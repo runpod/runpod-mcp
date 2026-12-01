@@ -5,7 +5,7 @@
 
 import { serverlessBase } from '../../_shared/hosts.js';
 import { boundedFetch } from './bounded-fetch.js';
-import { HttpError, missingKeyError } from './http-error.js';
+import { HttpError, missingKeyError, rateLimitMeta } from './http-error.js';
 import { withRateLimitHint } from '../../_shared/rate-limit.js';
 
 export const DEFAULT_SERVERLESS_BASE_URL = 'https://api.runpod.ai/v2';
@@ -73,7 +73,10 @@ export function createRuntimeClient(
         `Runpod runtime API error (${response.status})`,
         response.status,
         detail,
-        { upstream: true }
+        {
+          upstream: true,
+          meta: rateLimitMeta(response.status, response.headers),
+        }
       );
     }
     return payload;

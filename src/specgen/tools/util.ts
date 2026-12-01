@@ -7,8 +7,27 @@ export function ok(payload: unknown): ToolResult {
   return { ok: true, status: 200, payload };
 }
 
-export function badRequest(message: string): ToolResult {
-  return { ok: false, status: 400, payload: { error: message } };
+/** A handler's own rejection. `cause` sets the envelope code: `input` (the
+ *  default) means the caller must fix an argument; `rejected` means the
+ *  arguments are well-formed but the request cannot be served (a CPU-only
+ *  endpoint, an undeployable release); `not_found` means a named thing does
+ *  not exist. The status stays 400 either way, so legacy hints and analytics
+ *  are unchanged. */
+export function badRequest(
+  message: string,
+  cause: 'input' | 'rejected' | 'not_found' = 'input'
+): ToolResult {
+  return {
+    ok: false,
+    status: 400,
+    errorCode:
+      cause === 'input'
+        ? 'invalid_arguments'
+        : cause === 'rejected'
+          ? 'request_rejected'
+          : 'not_found',
+    payload: { error: message },
+  };
 }
 
 function isTimeout(error: unknown): boolean {
@@ -63,6 +82,9 @@ function networkFailureResult(error: unknown): ToolResult | undefined {
     ok: false,
     status: unreached ? 503 : 502,
     requestDelivery: unreached ? 'not_sent' : 'uncertain',
+    // A certificate failure never reached Runpod, but repeating the call
+    // unchanged cannot get past it either.
+    ...(TLS_CODE.test(code) ? { permanent: true } : {}),
     payload: unreached
       ? {
           error: 'Could not reach the Runpod API.',
@@ -91,6 +113,8 @@ export async function runTool(
       return {
         ok: false,
         status: error.status,
+        ...error.meta,
+        ...(error.upstream ? { upstream: true } : {}),
         // `status` is in the payload only for a non-OK Runpod response: the
         // client reads it there to tell an upstream 401/429 from an MCP-side
         // failure (see restError and HttpError.upstream).

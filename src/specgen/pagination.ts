@@ -147,6 +147,7 @@ const encodeCursor = (position: Position): string => {
 const INVALID_CURSOR = {
   ok: false as const,
   status: 400,
+  errorCode: 'invalid_cursor' as const,
   payload: {
     code: 'invalid_cursor',
     error:

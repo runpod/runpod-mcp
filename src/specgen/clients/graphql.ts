@@ -14,7 +14,12 @@
 import { withRateLimitHint } from '../../_shared/rate-limit.js';
 import { authedGraphqlBase, publicGraphqlBase } from '../../_shared/hosts.js';
 import { boundedFetch } from './bounded-fetch.js';
-import { HttpError, missingKeyError } from './http-error.js';
+import {
+  HttpError,
+  missingKeyError,
+  rateLimitMeta,
+  type HttpErrorMeta,
+} from './http-error.js';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -54,6 +59,29 @@ function graphqlErrorStatus(code: unknown): number {
   }
 }
 
+// Envelope metadata for the same resolver code. A parse or validation failure
+// is of the GraphQL document this server wrote, not the caller's arguments:
+// the caller has nothing to fix and repeating the call cannot succeed, so it
+// is an upstream_error even though its status stays 400 for the legacy hints.
+function graphqlErrorMeta(code: unknown): HttpErrorMeta {
+  switch (code) {
+    case 'UNAUTHENTICATED':
+      return { errorCode: 'unauthenticated' };
+    case 'UNAUTHORIZED':
+    case 'FORBIDDEN':
+      return { errorCode: 'forbidden' };
+    case 'BAD_USER_INPUT':
+      return { errorCode: 'invalid_arguments' };
+    case 'RUNPOD':
+      return { errorCode: 'request_rejected' };
+    case 'GRAPHQL_VALIDATION_FAILED':
+    case 'GRAPHQL_PARSE_FAILED':
+      return { errorCode: 'upstream_error', permanent: true };
+    default:
+      return { errorCode: 'upstream_error' };
+  }
+}
+
 export function createGraphqlClient(
   options: GraphqlClientOptions = {}
 ): GraphqlClient {
@@ -87,7 +115,10 @@ export function createGraphqlClient(
         response.status === 429
           ? withRateLimitHint({ error: body }, response.headers)
           : body,
-        { upstream: true }
+        {
+          upstream: true,
+          meta: rateLimitMeta(response.status, response.headers),
+        }
       );
     }
 
@@ -107,7 +138,8 @@ export function createGraphqlClient(
       throw new HttpError(
         `GraphQL error: ${errors.map((e) => String(e?.message ?? JSON.stringify(e))).join(', ')}`,
         graphqlErrorStatus(errors[0]?.extensions?.code),
-        errors
+        errors,
+        { meta: graphqlErrorMeta(errors[0]?.extensions?.code) }
       );
     }
     if (result.data === undefined || result.data === null) {

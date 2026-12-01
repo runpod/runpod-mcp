@@ -28,6 +28,18 @@ To develop against a non-production API, pair the runtime override with the matc
 
 Tool results are compact JSON: no indentation or line breaks, which saved about 13 to 19% of the tokens of the two results measured with Claude Haiku 5.5 (both under their size cap). A full list page holds more rows instead, since a page is capped in bytes as sent (`docs/pagination.md`). Set `MCP_PRETTY_RESPONSES=true` to send them indented by two spaces instead, for people reading raw tool output; any other value, or none, means compact. The page budget always measures the format that is sent. Text results such as READMEs are sent as written either way. To read a compact result yourself, pipe it through `jq .`. It is a server environment variable: for a local install, set it in the `env` of the server's entry in your MCP client's config. The hosted server sends compact JSON.
 
+## Error results
+
+A failed tool call has `isError: true`, the same JSON text as before in `content[0].text`, and a machine-readable envelope in `structuredContent` (built in `src/specgen/errors.ts`):
+
+```json
+{"code":"rate_limited","message":"Rate limited by the Runpod API.","temporary":true,"retry_after_ms":7000,"upstream_status":429}
+```
+
+`code` is one of `invalid_arguments`, `invalid_cursor`, `unknown_tool`, `not_found`, `unauthenticated`, `forbidden`, `insufficient_balance`, `conflict`, `request_rejected`, `rate_limited`, `lookup_loop_blocked`, `upstream_error` and `outcome_unknown`. Branch on it rather than on the text. `temporary: true` means repeating the same call unchanged is safe and may succeed. It is never true for `outcome_unknown`, where the request may already have taken effect, or once `stream-job` has returned output a repeat cannot fetch again. `retry_after_ms` is present only on a temporary error with a known delay, and is a minimum backoff. `upstream_status` is present only when a Runpod API answered with that HTTP status. `details` can hold `fields` (argument paths, the failing schema keyword and an enum's allowed values), `suggestions` (tool names) or `partial_output`. `recovery` is one short next step for the codes that need one. The envelope is written by the server: it never copies argument values, upstream messages, or keys the caller chose below the top level of the arguments, which appear as `*` in a field path.
+
+Capacity and balance failures that the API reports as a 400 are `request_rejected`. The text's `hint` still tells them apart. Exceptions that escape the tool handler, and hosted HTTP errors before a tool runs, are JSON-RPC or HTTP errors as before and carry no envelope.
+
 ## Argument validation
 
 Every tool call is checked against the tool's full input schema, the same schema `tools/list` advertises (or, for a tool that lists only its call shape, the one `describe-tool` returns). That covers types, enums, ranges and nested fields, not just the top-level required and unknown arguments the server always rejects. `MCP_SCHEMA_VALIDATION` decides what happens to a call that fails the check. It defaults to `shadow`: the call goes out unchanged, and the server logs a `schema_violation` line carrying the tool name and, for each failure, the schema keyword and schema location, never argument values. `enforce` rejects the call before any request is built, with an `invalid_arguments` error that lists each field's path, the problem, and the allowed values for an enum. `off` skips the check.

@@ -424,7 +424,8 @@ export const deployHubRepo: CuratedTool = {
         // saveEndpoint is authed GraphQL, which does not take X-Team-Id: with
         // a team set, the endpoint would land on the caller's personal account.
         return badRequest(
-          'deploy-hub-repo cannot deploy for a team yet: it would create the endpoint on your personal account. Create it with create-template and create-endpoint instead, which act for the team.'
+          'deploy-hub-repo cannot deploy for a team yet: it would create the endpoint on your personal account. Create it with create-template and create-endpoint instead, which act for the team.',
+          'rejected'
         );
       }
       if (!args.repo && !args.hubReleaseId) {
@@ -432,9 +433,17 @@ export const deployHubRepo: CuratedTool = {
           'Provide either repo ("owner/name") or hubReleaseId. Use list-hub-repos to discover both.'
         );
       }
-      const catalog = await ctx.graphql.public<ListingsResponse>(
-        listingsQuery(true)
-      );
+      // The catalog read precedes the only mutation, so a failure here had no
+      // effect: mark it, or a 5xx would read as a possibly-applied deploy.
+      let catalog: ListingsResponse;
+      try {
+        catalog = await ctx.graphql.public<ListingsResponse>(
+          listingsQuery(true)
+        );
+      } catch (error) {
+        const failed = await runTool(() => Promise.reject(error));
+        return { ...failed, effect: 'none' };
+      }
       const listing = resolveListing(catalog, args);
       if ('payload' in listing) return listing;
       const release = checkDeployable(listing);
@@ -491,7 +500,8 @@ function resolveListing(
         args.hubReleaseId
           ? `hubReleaseId "${args.hubReleaseId}" (only each repo's currently listed release is deployable)`
           : `repo "${args.repo}"`
-      }. Use list-hub-repos to see the catalog.`
+      }. Use list-hub-repos to see the catalog.`,
+      'not_found'
     );
   }
   return listing;
@@ -503,12 +513,14 @@ function checkDeployable(
   const release = listing.listedRelease;
   if (!release?.build?.imageName) {
     return badRequest(
-      `Hub repo ${listing.repoOwner}/${listing.repoName} has no listed release with a built image, so it cannot be deployed.`
+      `Hub repo ${listing.repoOwner}/${listing.repoName} has no listed release with a built image, so it cannot be deployed.`,
+      'rejected'
     );
   }
   if ((listing.type ?? '').toUpperCase() !== 'SERVERLESS') {
     return badRequest(
-      `Hub repo ${listing.repoOwner}/${listing.repoName} is a ${listing.type} listing — only SERVERLESS listings deploy as endpoints.`
+      `Hub repo ${listing.repoOwner}/${listing.repoName} is a ${listing.type} listing — only SERVERLESS listings deploy as endpoints.`,
+      'rejected'
     );
   }
   return release as DeployListedRelease;

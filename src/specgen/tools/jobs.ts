@@ -209,7 +209,23 @@ export async function collectJobStream(deps: {
             : { error: error.payload }),
           stream: chunks,
         },
-        { upstream: error.upstream }
+        {
+          upstream: error.upstream,
+          // Each poll consumes the chunks it returns. Once any were returned,
+          // repeating the call cannot get them back. Before that, a 4xx is a
+          // definitive refusal of a poll that consumed nothing.
+          meta: {
+            ...error.meta,
+            ...(chunks.length
+              ? {
+                  effect: 'possible' as const,
+                  details: { partial_output: true as const },
+                }
+              : error.status < 500 && error.status !== 408
+                ? { effect: 'none' as const }
+                : {}),
+          },
+        }
       );
     }
     throw error;

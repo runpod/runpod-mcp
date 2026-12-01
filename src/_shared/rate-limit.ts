@@ -263,6 +263,35 @@ function humanWait(seconds: number): string {
   return `~${Math.ceil(seconds / 86400)} days (${seconds}s)`;
 }
 
+// The longest wait either header states. A wait of zero — from `t` or from
+// `Retry-After` — is the one instruction a 429 can't mean, so it is not a wait
+// on offer from either source. An HTTP-date Retry-After (legal per RFC 9110,
+// not what this API sends) or junk is likewise rejected, leaving the RateLimit
+// reset to answer.
+function longestWait(
+  windows: ExhaustedWindow[],
+  retryAfterHeader: string | null | undefined
+): number | null {
+  const waitCandidates = [
+    waitSeconds(retryAfterHeader),
+    ...windows.map((w) => w.resetS),
+  ].filter((n): n is number => typeof n === 'number' && n > 0);
+  return waitCandidates.length ? Math.max(...waitCandidates) : null;
+}
+
+/** The wait rateLimitHint states, in seconds, for the structured error
+ *  envelope; null when neither header gives a usable one. Where the hint says
+ *  "at least", this is that floor: the envelope defines it as a minimum. */
+export function rateLimitWaitSeconds(
+  rateLimitHeader: string | null,
+  retryAfterHeader?: string | null
+): number | null {
+  return longestWait(
+    parseExhaustedWindows(rateLimitHeader).windows,
+    retryAfterHeader
+  );
+}
+
 // Name the exhausted quota and say how long to wait, from the two headers v2
 // sends on a 429 — `Retry-After` (seconds) and `RateLimit` (live per-window
 // state, `"minute";r=0;t=12, "hour";r=2800;t=1812`, where r = calls left and
@@ -298,15 +327,7 @@ export function rateLimitHint(
   // `windows[0]` types as non-optional and every `?.` below reads as dead. It
   // isn't — `windows` is empty on every generic-hint path.
   const longestWindow: ExhaustedWindow | undefined = windows[0];
-  // A wait of zero — from `t` or from `Retry-After` — is the one instruction a
-  // 429 can't mean, so it is not a wait on offer from either source. An
-  // HTTP-date Retry-After (legal per RFC 9110, not what this API sends) or
-  // junk is likewise rejected, leaving the RateLimit reset to answer.
-  const waitCandidates = [
-    waitSeconds(retryAfterHeader),
-    longestWindow?.resetS,
-  ].filter((n): n is number => typeof n === 'number' && n > 0);
-  const waitS = waitCandidates.length ? Math.max(...waitCandidates) : null;
+  const waitS = longestWait(windows, retryAfterHeader);
   // A Retry-After we couldn't read is a missed instruction, not an absent one:
   // the server named a delay, we don't know it, and it may be far longer than
   // anything RateLimit says. An HTTP-date, `3600.5`, `+1800` and a value past

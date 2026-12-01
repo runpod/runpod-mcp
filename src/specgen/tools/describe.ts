@@ -4,6 +4,7 @@
 import { DESCRIBE_TOOL_NAME, type ListableTool } from '../on-demand.js';
 import type { CuratedTool } from '../types.js';
 import { ok } from './util.js';
+import { MAX_SUGGESTIONS } from '../errors.js';
 
 export function createDescribeTool(served: () => ListableTool[]): CuratedTool {
   return {
@@ -33,15 +34,18 @@ export function createDescribeTool(served: () => ListableTool[]): CuratedTool {
       const tools = served();
       const tool = tools.find((candidate) => candidate.name === name);
       if (!tool) {
+        const suggestions = similarNames(
+          name,
+          tools.map((candidate) => candidate.name)
+        );
         return {
           ok: false,
           status: 404,
+          errorCode: 'unknown_tool',
+          details: { suggestions: suggestions.slice(0, MAX_SUGGESTIONS) },
           payload: {
             error: `No tool named ${name}.`,
-            suggestions: similarNames(
-              name,
-              tools.map((candidate) => candidate.name)
-            ),
+            suggestions,
             hint: 'Tool names are exactly as this server lists them; the suggestions share a word with the name you sent.',
           },
         };

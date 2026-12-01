@@ -25,7 +25,16 @@ import {
   logSchemaViolations,
   schemaValidationMode,
   schemaViolations,
+  violationFields,
 } from './validate.js';
+import {
+  ambiguousWrite,
+  limiterEnvelope,
+  MAX_SUGGESTIONS,
+  toErrorEnvelope,
+} from './errors.js';
+import { NOT_FOUND_LOOP } from './not-found-limiter.js';
+import { similarNames } from './tools/describe.js';
 import { podTransitionTools } from './tools/pod-transitions.js';
 import {
   directoryIncludes,
@@ -326,6 +335,10 @@ export function createSpecgenServer(
             }),
           },
         ],
+        structuredContent: limiterEnvelope(
+          verdict.reason === NOT_FOUND_LOOP,
+          verdict.retryAfterS
+        ),
         isError: true,
       };
     }
@@ -360,6 +373,14 @@ export function createSpecgenServer(
       ? {
           ok: false,
           status: 400,
+          errorCode: 'invalid_arguments',
+          // Server-defined input names (DIRECTORY_TOOLS omitInputs).
+          details: {
+            fields: omitted.map((name) => ({
+              path: name,
+              keyword: 'not_accepted',
+            })),
+          },
           payload: {
             error: `Not accepted on this server: ${omitted.join(', ')}.`,
           },
@@ -398,6 +419,8 @@ export function createSpecgenServer(
           schemaRejected = {
             ok: false,
             status: 400,
+            errorCode: 'invalid_arguments',
+            details: { fields: violationFields(violations) },
             payload: invalidArgumentsPayload(violations),
           };
       }
@@ -444,17 +467,29 @@ export function createSpecgenServer(
     // effect. An ambiguous server failure must override even an upstream hint
     // that recommends retrying a non-idempotent write.
     const annotations = curated?.annotations ?? generated?.annotations;
+    const idempotent = annotations?.idempotentHint === true;
     const payload = redactSecretEnv(
       result.ok
         ? result.payload
         : withRecoveryHint(
             result,
-            annotations?.idempotentHint === true,
+            idempotent,
             request.params.name,
             callShapeOnlyTools.has(request.params.name)
           )
     );
     return {
+      // The machine contract for a failure (errors.ts), built from typed
+      // metadata rather than the rendered payload. The text stays as it was.
+      ...(result.ok
+        ? {}
+        : {
+            structuredContent: toErrorEnvelope(
+              result,
+              request.params.name,
+              idempotent
+            ),
+          }),
       content: [
         {
           type: 'text',
@@ -479,6 +514,13 @@ export function createSpecgenServer(
       return {
         ok: false,
         status: 404,
+        errorCode: 'unknown_tool',
+        details: {
+          suggestions: similarNames(name, [
+            ...servedCuratedTools.map((t) => t.name),
+            ...servedGeneratedTools.map((t) => t.name),
+          ]).slice(0, MAX_SUGGESTIONS),
+        },
         payload: { error: `unknown tool ${name}` },
       };
     return dispatchGeneratedTool(ctx.sdk, tool, args);
@@ -578,15 +620,12 @@ function withRecoveryHint(
   listsCallShapeOnly = false
 ): Record<string, unknown> {
   const payload = asRecord(result.payload) ?? { error: result.payload };
-  // A 5xx response, timeout or dropped connection can arrive after the write
-  // took effect. Multi-call tools can also fail before their mutation; absent
-  // phase evidence we still treat their outcome as uncertain. The one exception
-  // is a connection failure known to have happened before reaching Runpod.
-  if (
-    !idempotent &&
-    result.status >= 500 &&
-    result.requestDelivery !== 'not_sent'
-  ) {
+  // A 5xx response, 408, timeout or dropped connection can arrive after the
+  // write took effect. Multi-call tools can also fail before their mutation;
+  // absent phase evidence (result.effect) we still treat their outcome as
+  // uncertain. Also a connection failure known to have happened before
+  // reaching Runpod is not ambiguous. The envelope shares this predicate.
+  if (ambiguousWrite(result, idempotent)) {
     const detail = asRecord(payload.detail);
     const safeDetail = detail ? { ...detail } : undefined;
     if (safeDetail) delete safeDetail.hint;
