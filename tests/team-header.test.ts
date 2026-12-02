@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { handleMcpRequest, parseTeamIdHeader } from '#src/http';
 import { createToolContext } from '#src/specgen/context';
+import { chunkText, withRawHeaders } from './fake-http.js';
 
 // ============== Team scope: the X-Team-Id request header ==============
 // REST v2 scopes a Console (Clerk JWT) call to a team with X-Team-Id
@@ -32,12 +33,12 @@ class FakeResponse extends EventEmitter {
     return this;
   }
   flushHeaders() {}
-  write(chunk: string) {
-    this.chunks.push(String(chunk));
+  write(chunk: unknown) {
+    this.chunks.push(chunkText(chunk));
     return true;
   }
-  end(chunk?: string) {
-    if (chunk !== undefined) this.chunks.push(String(chunk));
+  end(chunk?: unknown) {
+    if (chunk !== undefined) this.chunks.push(chunkText(chunk));
     this.writableFinished = true;
     this.emit('finish');
     this.finish();
@@ -45,7 +46,7 @@ class FakeResponse extends EventEmitter {
 }
 
 function fakeReqRes(body: unknown, extraHeaders: object = {}) {
-  const req = {
+  const req = withRawHeaders({
     method: 'POST',
     url: '/',
     headers: {
@@ -58,7 +59,7 @@ function fakeReqRes(body: unknown, extraHeaders: object = {}) {
     },
     body,
     socket: { remoteAddress: '127.0.0.1' },
-  } as unknown as IncomingMessage;
+  });
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => {
     finish = resolve;

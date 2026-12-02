@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { IncomingMessage, ServerResponse } from 'node:http';
+import { ServerResponse } from 'node:http';
 
 import { createCredentialChecker } from '#src/_shared/credential-check';
 import {
@@ -8,6 +8,7 @@ import {
   handleMcpRequest,
   bodyIsCheckable,
 } from '#src/http';
+import { chunkText, withRawHeaders } from './fake-http.js';
 
 // ============== Credential pre-flight (hosted 401 re-auth) ==============
 // A dead bearer (expired/revoked OAuth-minted key) must produce a real HTTP
@@ -467,7 +468,7 @@ function fakeReqRes(
   headers: Record<string, string>,
   extra: { method?: string; body?: unknown } = {}
 ) {
-  const req = {
+  const req = withRawHeaders({
     method: extra.method ?? 'POST',
     url: '/mcp',
     headers: {
@@ -480,7 +481,7 @@ function fakeReqRes(
       'body' in extra
         ? extra.body
         : { jsonrpc: '2.0', method: 'tools/call', id: 1 },
-  } as unknown as IncomingMessage;
+  });
 
   const written: {
     statusCode?: number;
@@ -493,10 +494,20 @@ function fakeReqRes(
       written.headers = hdrs;
       return this;
     },
-    end(body?: string) {
-      written.body = body;
+    end(body?: unknown) {
+      written.body = body === undefined ? undefined : chunkText(body);
     },
+    // What the SDK's Node transport also calls on a response.
+    setHeader() {
+      return this;
+    },
+    write() {
+      return true;
+    },
+    flushHeaders() {},
     on() {},
+    once() {},
+    emit() {},
   } as unknown as ServerResponse;
 
   return { req, res, written };
