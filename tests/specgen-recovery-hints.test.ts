@@ -76,6 +76,23 @@ test('deploy-hub-repo: a failed catalog read is not reported as a possibly-appli
   assert.match(body.hint, /retry once/);
 });
 
+test('deploy-hub-repo: a dropped connection on the catalog read is safe to retry', async () => {
+  const { body, requests } = await callWith(
+    () => {
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('socket hang up'), {
+          code: 'ECONNRESET',
+        }),
+      });
+    },
+    { name: 'deploy-hub-repo', arguments: { repo: 'owner/name' } }
+  );
+  assert.equal(requests, 1, 'only the catalog read; no mutation sent');
+  assert.notEqual(body.code, 'outcome_unknown');
+  assert.doesNotMatch(body.hint, /may have been applied/);
+  assert.match(body.hint, /retry once/);
+});
+
 test('an unknown tool gets name suggestions, not resource-id advice', async () => {
   const { body, requests } = await callWith(() => json(200, {}), {
     name: 'get-pods',
