@@ -11,7 +11,11 @@ import {
   posthogMcpEnabled,
   type PostHogMcpEvent,
 } from '#src/specgen/posthog-mcp';
-import { createSpecgenServer, recordedArgumentsFor } from '#src/specgen/server';
+import {
+  createSpecgenServer,
+  recordedArgumentsFor,
+  type ToolOutcome,
+} from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
 
 const input = {
