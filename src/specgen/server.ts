@@ -159,6 +159,10 @@ export interface SpecgenServerOptions {
   /** Called with every tool result's status (hosted loop breaker,
    *  src/specgen/not-found-limiter.ts). */
   onToolResult?: (tool: string, status: number) => void;
+  /** Each tool call's outcome, keyed by its JSON-RPC request id (unique per
+   *  server instance): the HTTP status, plus the failure category and limiter
+   *  reason when it failed. Feeds the PostHog MCP SDK events (posthog-mcp.ts). */
+  onToolOutcome?: (requestId: string | number, outcome: ToolOutcome) => void;
   /** ALP tools (report_feedback / save_to_journal / ask_question /
    *  read_journal).
    *  Enablement follows configuration: when absent, the tools do not appear
@@ -173,6 +177,13 @@ export interface SpecgenServerOptions {
    *  DIRECTORY_INSTRUCTIONS, and records no argument values in analytics.
    *  Defaults to `default`, the full surface. */
   profile?: ServerProfile;
+}
+
+/** What one tool call ended with, for usage events. */
+export interface ToolOutcome {
+  status: number;
+  errorClass?: ErrorClass;
+  blockedBy?: string;
 }
 
 /** The argument names a served tool allowlists for usage events. */
@@ -300,7 +311,11 @@ export function createSpecgenServer(
     };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    const reportOutcome = (outcome: ToolOutcome) => {
+      if (extra?.requestId !== undefined)
+        opts.onToolOutcome?.(extra.requestId, outcome);
+    };
     const args = (request.params.arguments ?? {}) as Record<string, unknown>;
 
     // Rate-limit seat: consulted before any tool work. The stub always admits;
@@ -327,6 +342,11 @@ export function createSpecgenServer(
           ...opts.analytics,
         });
       }
+      reportOutcome({
+        status: 429,
+        errorClass: 'rate_limited',
+        ...(verdict.reason ? { blockedBy: verdict.reason } : {}),
+      });
       return {
         content: [
           {
@@ -447,6 +467,10 @@ export function createSpecgenServer(
       });
     }
     opts.onToolResult?.(request.params.name, result.status);
+    reportOutcome({
+      status: result.status,
+      ...(result.ok ? {} : { errorClass: errorClass(result) }),
+    });
     // A 401 from the API proves a cached "valid" credential verdict wrong
     // before its TTL — let the shell drop it.
     if (!result.ok && result.status === 401) opts.onUnauthorized?.();

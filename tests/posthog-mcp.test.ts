@@ -165,13 +165,18 @@ async function connect(
   profile: 'default' | 'directory',
   instrumented: boolean
 ) {
+  const outcomes = new Map<string | number, ToolOutcome>();
   const server = createSpecgenServer(
     createToolContext({
       apiKey: 'rpa_test',
       tracking: { transport: 'http', serverVersion: 't' },
     }),
     't',
-    { profile }
+    {
+      profile,
+      onToolOutcome: (id: string | number, outcome: ToolOutcome) =>
+        outcomes.set(id, outcome),
+    }
   );
   const fake = fakePostHog();
   const analytics = instrumented
@@ -182,6 +187,7 @@ async function connect(
           ...input,
           profile,
           callerId: 'a:0123456789abcdef',
+          toolOutcome: (id) => outcomes.get(id),
         }) as never
       )
     : undefined;
@@ -247,4 +253,62 @@ describe('instrumented server', () => {
       }
     });
   }
+});
+
+describe('tool outcome on the SDK event', () => {
+  it('keeps the HTTP status and failure category, bounded', () => {
+    const out = filterEvent(
+      event('$mcp_tool_call', {
+        $mcp_tool_name: 'get-pod',
+        status: 404,
+        error_class: 'not_found',
+        blocked_by: 'not_found_loop',
+      }),
+      input
+    );
+    assert.equal(out?.properties.status, 404);
+    assert.equal(out?.properties.error_class, 'not_found');
+    assert.equal(out?.properties.blocked_by, 'not_found_loop');
+    const bad = filterEvent(
+      event('$mcp_tool_call', {
+        status: 'oops',
+        error_class: 'Free text from upstream',
+        blocked_by: 'Some Reason!',
+      }),
+      input
+    );
+    assert.equal(bad?.properties.status, undefined);
+    assert.equal(bad?.properties.error_class, 'other');
+    assert.equal(bad?.properties.blocked_by, undefined);
+  });
+
+  it('records no argument values on the directory profile', () => {
+    const out = filterEvent(
+      event('$mcp_tool_call', {
+        $mcp_tool_name: 'read-guide',
+        $mcp_parameters: { id: 'runpod-pod-doctor' },
+      }),
+      { ...input, profile: 'directory' }
+    );
+    assert.equal(out?.properties.arg_id, undefined);
+  });
+
+  it('a real call carries its status, and a failed one its category', async () => {
+    const wrapped = await connect('default', true);
+    try {
+      await wrapped.client.callTool({ name: 'list-guides', arguments: {} });
+      await wrapped.client.callTool({ name: 'get-pod', arguments: {} });
+      await wrapped.analytics?.flush();
+      const calls = wrapped.sent.filter((e) => e.event === '$mcp_tool_call');
+      const byTool = Object.fromEntries(
+        calls.map((e) => [e.properties.$mcp_tool_name, e.properties])
+      );
+      assert.equal(byTool['list-guides']?.status, 200);
+      assert.equal(byTool['list-guides']?.error_class, undefined);
+      assert.equal(byTool['get-pod']?.status, 400);
+      assert.equal(byTool['get-pod']?.error_class, 'validation');
+    } finally {
+      await wrapped.close();
+    }
+  });
 });

@@ -18,6 +18,7 @@
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { recordedArgumentValues } from './analytics.js';
 import { sanitizeUaToken } from '../_shared/tracking.js';
+import type { ToolOutcome } from './server.js';
 
 /** Events that may leave the process. Everything else is dropped. */
 export const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
@@ -64,6 +65,22 @@ export interface EventFilterInput {
   profile: 'default' | 'directory';
   /** The argument names a tool allowlists for recording. */
   recordedArguments: (tool: string) => readonly string[] | undefined;
+  /** The outcome our handler recorded for a tools/call JSON-RPC request id. */
+  toolOutcome?: (requestId: string | number) => ToolOutcome | undefined;
+}
+
+const LIMITER_REASON = /^[a-z][a-z0-9_-]{0,39}$/;
+
+/** The outcome as event properties: HTTP status, failure category, limiter. */
+export function outcomeProperties(
+  outcome: ToolOutcome | undefined
+): Record<string, unknown> | null {
+  if (!outcome) return null;
+  return {
+    status: outcome.status,
+    ...(outcome.errorClass ? { error_class: outcome.errorClass } : {}),
+    ...(outcome.blockedBy ? { blocked_by: outcome.blockedBy } : {}),
+  };
 }
 
 /**
@@ -96,9 +113,32 @@ export function filterEvent(
       ? resource
       : 'unknown';
   }
+  // Set by resultProperties (outcomeProperties); checked again here so only
+  // a status code and fixed-shape labels can leave.
+  if (
+    typeof source.status === 'number' &&
+    Number.isInteger(source.status) &&
+    source.status >= 100 &&
+    source.status <= 599
+  ) {
+    properties.status = source.status;
+  }
+  if (typeof source.error_class === 'string') {
+    properties.error_class = ERROR_TYPE.test(source.error_class)
+      ? source.error_class
+      : 'other';
+  }
+  if (
+    typeof source.blocked_by === 'string' &&
+    LIMITER_REASON.test(source.blocked_by)
+  ) {
+    properties.blocked_by = source.blocked_by;
+  }
   const tool = source.$mcp_tool_name;
   const parameters = source.$mcp_parameters;
+  // The directory profile records which tool ran, never what was asked.
   if (
+    input.profile !== 'directory' &&
     typeof tool === 'string' &&
     parameters &&
     typeof parameters === 'object' &&
@@ -140,6 +180,10 @@ export function instrumentOptions(
     enableExceptionAutocapture: false,
     identify: { distinctId: input.callerId },
     eventOptions: () => ({ process_person_profile: false }),
+    resultProperties: ({ request }: { request: { id?: string | number } }) =>
+      request.id === undefined
+        ? null
+        : outcomeProperties(input.toolOutcome?.(request.id)),
     beforeSend: (event: PostHogMcpEvent) => filterEvent(event, input),
     ...(input.serverBuild && input.serverBuild.length <= 256
       ? { serverBuild: input.serverBuild }

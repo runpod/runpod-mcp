@@ -9,6 +9,7 @@ import {
   createSpecgenServer,
   recordedArgumentsFor,
   responseHoldingTools,
+  type ToolOutcome,
 } from './specgen/server.js';
 import { instrumentHostedServer } from './specgen/posthog-mcp.js';
 import { createToolContext as createSpecgenContext } from './specgen/context.js';
@@ -622,6 +623,9 @@ export async function handleMcpRequest(
   const profile = requestProfile(req);
   const alpServed = alpConfigured && profile === 'default';
 
+  // Each tool call's outcome, for the PostHog MCP SDK events (posthog-mcp.ts).
+  const toolOutcomes = new Map<string | number, ToolOutcome>();
+
   // SPEC-GENERATED SURFACE (feat/specgen-server): the tool set generated from
   // the v2 OpenAPI spec plus its curated overlay, mounted behind this shell's
   // existing auth/transport. Per-request context from the caller's bearer
@@ -686,6 +690,8 @@ export async function handleMcpRequest(
         : {}),
       // A tool call that 401s proves a cached "valid" verdict wrong before
       // its TTL — drop it so the next request re-checks and re-auths.
+      onToolOutcome: (requestId, outcome) =>
+        toolOutcomes.set(requestId, outcome),
       onUnauthorized: () =>
         (opts.invalidateCredential ?? defaultCredentialChecker.invalidate)(
           bearerToken
@@ -701,6 +707,7 @@ export async function handleMcpRequest(
         callerId: analyticsCallerId(bearerToken, accountId),
         profile,
         recordedArguments: recordedArgumentsFor,
+        toolOutcome: (request) => toolOutcomes.get(request),
       });
 
   const transport = new StreamableHTTPServerTransport({
