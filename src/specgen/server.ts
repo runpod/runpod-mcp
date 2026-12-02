@@ -50,7 +50,7 @@ import {
   knowledgeTools,
 } from './tools/knowledge.js';
 import { runTool } from './tools/util.js';
-import { createDescribeTool } from './tools/describe.js';
+import { createDescribeTool, similarNames } from './tools/describe.js';
 import { STATUS_WAIT_MAX_MS } from './tools/jobs.js';
 import { SERVER_NAME } from '../server.js';
 import {
@@ -475,11 +475,20 @@ export function createSpecgenServer(
     name: string,
     args: Record<string, unknown>
   ): Promise<ToolResult> {
+    // Its own hint: the generic 404 advice ("verify the id with a list-
+    // tool") sends the agent after a resource when the tool name is wrong.
     if (!tool)
       return {
         ok: false,
         status: 404,
-        payload: { error: `unknown tool ${name}` },
+        payload: {
+          error: `unknown tool ${name}`,
+          suggestions: similarNames(name, [
+            ...servedCuratedTools.map((t) => t.name),
+            ...servedGeneratedTools.map((t) => t.name),
+          ]),
+          hint: 'This server has no tool by that name. Call a tool from the list this server serves; the suggestions share a word with the name you sent.',
+        },
       };
     return dispatchGeneratedTool(ctx.sdk, tool, args);
   }
@@ -578,14 +587,16 @@ function withRecoveryHint(
   listsCallShapeOnly = false
 ): Record<string, unknown> {
   const payload = asRecord(result.payload) ?? { error: result.payload };
-  // A 5xx response, timeout or dropped connection can arrive after the write
-  // took effect. Multi-call tools can also fail before their mutation; absent
-  // phase evidence we still treat their outcome as uncertain. The one exception
-  // is a connection failure known to have happened before reaching Runpod.
+  // A 5xx, a 408 request timeout, a deadline or a dropped connection can
+  // arrive after the write took effect. Multi-call tools can also fail before
+  // their mutation; absent phase evidence (beforeEffect) we still treat their
+  // outcome as uncertain. A connection failure known to have happened before
+  // reaching Runpod is not ambiguous either.
   if (
     !idempotent &&
-    result.status >= 500 &&
-    result.requestDelivery !== 'not_sent'
+    (result.status >= 500 || result.status === 408) &&
+    result.requestDelivery !== 'not_sent' &&
+    !result.beforeEffect
   ) {
     const detail = asRecord(payload.detail);
     const safeDetail = detail ? { ...detail } : undefined;

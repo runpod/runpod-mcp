@@ -432,9 +432,29 @@ export const deployHubRepo: CuratedTool = {
           'Provide either repo ("owner/name") or hubReleaseId. Use list-hub-repos to discover both.'
         );
       }
-      const catalog = await ctx.graphql.public<ListingsResponse>(
-        listingsQuery(true)
-      );
+      // The catalog read precedes the only mutation, so a failure here
+      // deployed nothing: mark it, or a 5xx would be reported as a
+      // possibly-applied deploy and the agent told not to retry. A dropped
+      // connection or deadline carries its own may-have-been-applied hint,
+      // which is wrong for this read; HTTP failures keep theirs (Retry-After).
+      let catalog: ListingsResponse;
+      try {
+        catalog = await ctx.graphql.public<ListingsResponse>(
+          listingsQuery(true)
+        );
+      } catch (error) {
+        const failed = await runTool(() => Promise.reject(error));
+        if (failed.requestDelivery !== 'uncertain')
+          return { ...failed, beforeEffect: true };
+        return {
+          ...failed,
+          beforeEffect: true,
+          payload: {
+            ...(failed.payload as Record<string, unknown>),
+            hint: 'The Hub catalog read failed before anything was deployed, so retrying is safe: retry once. If it fails again, check https://uptime.runpod.io and report the failure.',
+          },
+        };
+      }
       const listing = resolveListing(catalog, args);
       if ('payload' in listing) return listing;
       const release = checkDeployable(listing);
