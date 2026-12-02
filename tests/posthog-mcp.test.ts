@@ -1,0 +1,250 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { instrument } from '@posthog/mcp';
+
+import {
+  ALLOWED_EVENTS,
+  filterEvent,
+  instrumentOptions,
+  posthogMcpEnabled,
+  type PostHogMcpEvent,
+} from '#src/specgen/posthog-mcp';
+import { createSpecgenServer, recordedArgumentsFor } from '#src/specgen/server';
+import { createToolContext } from '#src/specgen/context';
+
+const input = {
+  profile: 'default' as const,
+  recordedArguments: recordedArgumentsFor,
+};
+
+const event = (
+  name: string,
+  properties: Record<string, unknown>
+): PostHogMcpEvent => ({
+  event: name,
+  distinct_id: 'a:0123456789abcdef',
+  properties,
+});
+
+describe('posthogMcpEnabled', () => {
+  it('is off unless both the switch and the key are set', () => {
+    assert.equal(posthogMcpEnabled({}), false);
+    assert.equal(posthogMcpEnabled({ POSTHOG_API_KEY: 'phc_x' }), false);
+    assert.equal(posthogMcpEnabled({ POSTHOG_MCP_SDK: 'on' }), false);
+    assert.equal(
+      posthogMcpEnabled({ POSTHOG_MCP_SDK: 'true', POSTHOG_API_KEY: 'phc_x' }),
+      false
+    );
+    assert.equal(
+      posthogMcpEnabled({ POSTHOG_MCP_SDK: 'on', POSTHOG_API_KEY: 'phc_x' }),
+      true
+    );
+  });
+});
+
+describe('filterEvent', () => {
+  it('drops every event outside the allowlist', () => {
+    for (const name of [
+      '$exception',
+      '$mcp_missing_capability',
+      '$mcp_feedback',
+      '$mcp_prompt_get',
+      'custom',
+    ]) {
+      assert.equal(filterEvent(event(name, {}), input), null, name);
+    }
+    for (const name of ALLOWED_EVENTS) {
+      assert.ok(filterEvent(event(name, {}), input), name);
+    }
+  });
+
+  it('never sends arguments, results, error text, intent, model, IP or person data', () => {
+    const out = filterEvent(
+      event('$mcp_tool_call', {
+        $mcp_tool_name: 'list-pods',
+        $mcp_parameters: { name: 'my-pod', cursor: 'abc' },
+        $mcp_response: { pods: [{ id: 'p1' }] },
+        $mcp_error_message: 'upstream said something private',
+        $mcp_intent: 'deploying a model for acme corp',
+        $mcp_intent_source: 'context_parameter',
+        $mcp_llm_model: 'model-x',
+        $mcp_conversation_id: 'conv_1',
+        $mcp_tool_description: 'long text',
+        $ip: '203.0.113.9',
+        $set: { email: 'a@b.c' },
+        $groups: { organization: 'o1' },
+        $exception_list: [{}],
+        $mcp_duration_ms: 12,
+        $mcp_is_error: false,
+        $mcp_input_keys: ['name', 'cursor'],
+      }),
+      input
+    );
+    assert.ok(out);
+    assert.deepEqual(Object.keys(out.properties).sort(), [
+      '$mcp_duration_ms',
+      '$mcp_input_keys',
+      '$mcp_is_error',
+      '$mcp_tool_name',
+      '$process_person_profile',
+      'profile',
+    ]);
+    assert.equal(out.properties.$process_person_profile, false);
+    assert.equal(out.options?.process_person_profile, false);
+  });
+
+  it('keeps only the argument values a tool allowlists', () => {
+    const out = filterEvent(
+      event('$mcp_tool_call', {
+        $mcp_tool_name: 'read-guide',
+        $mcp_parameters: { id: 'runpod-pod-doctor', other: 'x' },
+      }),
+      input
+    );
+    assert.equal(out?.properties.arg_id, 'runpod-pod-doctor');
+    assert.equal(out?.properties.arg_other, undefined);
+    const search = filterEvent(
+      event('$mcp_tool_call', {
+        $mcp_tool_name: 'search-docs',
+        $mcp_parameters: { query: 'my private question', limit: 5 },
+      }),
+      input
+    );
+    assert.equal(search?.properties.arg_limit, '5');
+    assert.equal(search?.properties.arg_query, undefined);
+  });
+
+  it('bounds the user agent, error type and resource URI', () => {
+    const out = filterEvent(
+      event('$mcp_resource_read', {
+        $mcp_client_user_agent: 'claude-code/2.0 (secret stuff; x)',
+        $mcp_error_type: 'Some message with spaces',
+        $mcp_resource_name: 'file:///etc/passwd',
+      }),
+      input
+    );
+    assert.equal(
+      out?.properties.$mcp_client_user_agent,
+      'claude-code_2.0__secret_stuff__x_'
+    );
+    assert.equal(out?.properties.$mcp_error_type, 'other');
+    assert.equal(out?.properties.$mcp_resource_name, 'unknown');
+    const guide = filterEvent(
+      event('$mcp_resource_read', {
+        $mcp_resource_name: 'runpod://guides/runpod-mcp',
+      }),
+      input
+    );
+    assert.equal(
+      guide?.properties.$mcp_resource_name,
+      'runpod://guides/runpod-mcp'
+    );
+  });
+});
+
+// A posthog-node stand-in that records what instrument() would send.
+function fakePostHog() {
+  const sent: PostHogMcpEvent[] = [];
+  const client = {
+    capture: (e: PostHogMcpEvent) => {
+      sent.push(e);
+    },
+    captureImmediate: async (e: PostHogMcpEvent) => {
+      sent.push(e);
+    },
+    flush: async () => {},
+    shutdown: async () => {},
+    on: () => () => {},
+  };
+  return { client, sent };
+}
+
+async function connect(
+  profile: 'default' | 'directory',
+  instrumented: boolean
+) {
+  const server = createSpecgenServer(
+    createToolContext({
+      apiKey: 'rpa_test',
+      tracking: { transport: 'http', serverVersion: 't' },
+    }),
+    't',
+    { profile }
+  );
+  const fake = fakePostHog();
+  const analytics = instrumented
+    ? instrument(
+        server,
+        fake.client as never,
+        instrumentOptions({
+          ...input,
+          profile,
+          callerId: 'a:0123456789abcdef',
+        }) as never
+      )
+    : undefined;
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new Client({ name: 'probe', version: '0' });
+  await client.connect(clientSide);
+  return { client, analytics, sent: fake.sent, close: () => client.close() };
+}
+
+describe('instrumented server', () => {
+  for (const profile of ['default', 'directory'] as const) {
+    it(`${profile}: tools/list and a tool result are unchanged, and every event passes the filter`, async () => {
+      const plain = await connect(profile, false);
+      const wrapped = await connect(profile, true);
+      try {
+        const [a, b] = await Promise.all([
+          plain.client.listTools(),
+          wrapped.client.listTools(),
+        ]);
+        assert.deepEqual(b, a);
+        for (const tool of b.tools) {
+          const props = Object.keys(
+            (tool.inputSchema as { properties?: object }).properties ?? {}
+          );
+          for (const injected of ['context', 'llm_model', 'conversation_id']) {
+            assert.ok(
+              !props.includes(injected),
+              `${tool.name} has ${injected}`
+            );
+          }
+          assert.notEqual(tool.name, 'get_more_tools');
+          assert.notEqual(tool.name, 'send_feedback');
+        }
+        const name = profile === 'default' ? 'list-guides' : b.tools[0].name;
+        if (profile === 'default') {
+          const [ra, rb] = await Promise.all([
+            plain.client.callTool({ name, arguments: {} }),
+            wrapped.client.callTool({ name, arguments: {} }),
+          ]);
+          assert.deepEqual(rb, ra);
+        }
+        await wrapped.analytics?.flush();
+        assert.ok(wrapped.sent.length > 0, 'nothing was captured');
+        for (const e of wrapped.sent) {
+          assert.ok(ALLOWED_EVENTS.has(e.event), e.event);
+          for (const key of Object.keys(e.properties)) {
+            assert.ok(
+              !/parameters|response|error_message|intent|llm_model|conversation|^\$ip$|^\$set|exception/.test(
+                key
+              ),
+              `${e.event} carries ${key}`
+            );
+          }
+          assert.equal(
+            (e as { distinctId?: string }).distinctId ?? e.distinct_id,
+            'a:0123456789abcdef'
+          );
+          assert.equal(e.properties.profile, profile);
+        }
+      } finally {
+        await Promise.all([plain.close(), wrapped.close()]);
+      }
+    });
+  }
+});

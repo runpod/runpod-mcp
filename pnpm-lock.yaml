@@ -63,6 +63,13 @@ importers:
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
+    optionalDependencies:
+      '@posthog/mcp':
+        specifier: ^1.10.0
+        version: 1.10.0(@modelcontextprotocol/sdk@1.32.2(zod@3.25.76))(posthog-node@6.3.0)
+      posthog-node:
+        specifier: ^6.3.0
+        version: 6.3.0
 
 packages:
 
@@ -409,6 +416,25 @@ packages:
   '@pkgjs/parseargs@0.11.0':
     resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
     engines: {node: '>=14'}
+
+  '@posthog/core@1.69.9':
+    resolution: {integrity: sha512-MX4mYFHDSd7axg10IqcK3ZNrFis2U+ESdEupM+aGxhYgUhf/gNKdWzZWEbkl4oqJhx1rZBF+/rmt+exuqx/cKQ==}
+
+  '@posthog/mcp@1.10.0':
+    resolution: {integrity: sha512-U5ZU+bP+geO7wLp2EdbQsLv5d6CasYQNbxTD940663GREU8rM8yCEQ15lLWOewYiTVdstc5esdEq/ivB+0ddww==}
+    engines: {node: ^20.20.0 || >=22.22.0}
+    peerDependencies:
+      '@modelcontextprotocol/sdk': '>=1.26.0'
+      '@modelcontextprotocol/server': '>=2.0.0'
+      posthog-node: ^5.0.0 || ^6.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/sdk':
+        optional: true
+      '@modelcontextprotocol/server':
+        optional: true
+
+  '@posthog/types@1.428.0':
+    resolution: {integrity: sha512-L/sVni5NqCy1bgXvHPQo5bQiTRY5OHMxKU2m4dN8GyrjoHn1+c/zpQXauS7kBhVjVgr4F6kHfBTx3WKSnQnfrQ==}
 
   '@rollup/rollup-android-arm-eabi@4.52.5':
     resolution: {integrity: sha512-8c1vW4ocv3UOMp9K+gToY5zL2XiiVw3k7f1ksf4yO1FlDFQ1C2u72iACFnSOceJFsWskc2WZNqeRhFRPzv+wtQ==}
@@ -1444,6 +1470,21 @@ packages:
     resolution: {integrity: sha512-LJlKCCAUFKOuZxipUdYw1NzIITEsPcgyOG9LkvRJvuKj/bRzbuRY0ARXvL0pWGpsZvn8jku+LMep2eU0seHp8g==}
     engines: {node: ^10 || ^12 || >=14}
 
+  posthog-node@6.3.0:
+    resolution: {integrity: sha512-4Al32deH/2Z0qJmMybbwZcq762j90v1HoKiDHZEJsEyfw9iI6gf1WkoyzQ21YoooNBMxyz4V2iypRCw5GqBOEQ==}
+    engines: {node: ^20.20.0 || >=22.22.0}
+    peerDependencies:
+      '@opentelemetry/api': ^1.2.0
+      '@react-email/render': ^2.1.0
+      rxjs: ^7.0.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+      '@react-email/render':
+        optional: true
+      rxjs:
+        optional: true
+
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
     engines: {node: '>= 0.8.0'}
@@ -2175,6 +2216,22 @@ snapshots:
       fastq: 1.19.1
 
   '@pkgjs/parseargs@0.11.0':
+    optional: true
+
+  '@posthog/core@1.69.9':
+    dependencies:
+      '@posthog/types': 1.428.0
+    optional: true
+
+  '@posthog/mcp@1.10.0(@modelcontextprotocol/sdk@1.32.2(zod@3.25.76))(posthog-node@6.3.0)':
+    dependencies:
+      '@posthog/core': 1.69.9
+      posthog-node: 6.3.0
+    optionalDependencies:
+      '@modelcontextprotocol/sdk': 1.32.2(zod@3.25.76)
+    optional: true
+
+  '@posthog/types@1.428.0':
     optional: true
 
   '@rollup/rollup-android-arm-eabi@4.52.5':
@@ -3170,6 +3227,11 @@ snapshots:
       nanoid: 3.3.20
       picocolors: 1.1.1
       source-map-js: 1.2.2
+    optional: true
+
+  posthog-node@6.3.0:
+    dependencies:
+      '@posthog/core': 1.69.9
     optional: true
 
   prelude-ls@1.2.1: {}

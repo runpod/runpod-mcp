@@ -60,7 +60,10 @@ import {
   type ErrorClass,
 } from './analytics.js';
 import { createAlpTools, type AlpToolsOptions } from './tools/alp.js';
-import { createSearchDocsTool } from './tools/search.js';
+import {
+  createSearchDocsTool,
+  SEARCH_DOCS_RECORDED_ARGUMENTS,
+} from './tools/search.js';
 import type { SearchFn } from '../search/knowledge.js';
 import {
   callerId,
@@ -170,6 +173,14 @@ export interface SpecgenServerOptions {
    *  DIRECTORY_INSTRUCTIONS, and records no argument values in analytics.
    *  Defaults to `default`, the full surface. */
   profile?: ServerProfile;
+}
+
+/** The argument names a served tool allowlists for usage events. */
+export function recordedArgumentsFor(
+  tool: string
+): readonly string[] | undefined {
+  if (tool === 'search-docs') return SEARCH_DOCS_RECORDED_ARGUMENTS;
+  return curatedTools.find((t) => t.name === tool)?.recordedArguments;
 }
 
 export function createSpecgenServer(

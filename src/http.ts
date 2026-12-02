@@ -5,7 +5,12 @@ import {
   JSONRPCMessageSchema,
   type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
-import { createSpecgenServer, responseHoldingTools } from './specgen/server.js';
+import {
+  createSpecgenServer,
+  recordedArgumentsFor,
+  responseHoldingTools,
+} from './specgen/server.js';
+import { instrumentHostedServer } from './specgen/posthog-mcp.js';
 import { createToolContext as createSpecgenContext } from './specgen/context.js';
 import { callerId } from './specgen/ops.js';
 import { analyticsCallerId, captureLoopBlocked } from './specgen/analytics.js';
@@ -688,6 +693,16 @@ export async function handleMcpRequest(
     }
   );
 
+  // PostHog MCP SDK: off unless the deployment turns it on (posthog-mcp.ts),
+  // and never for a client that opted out of usage analytics.
+  const tracker = analyticsOptedOut(req)
+    ? null
+    : await instrumentHostedServer(server, {
+        callerId: analyticsCallerId(bearerToken, accountId),
+        profile,
+        recordedArguments: recordedArgumentsFor,
+      });
+
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless — no session persistence
     enableJsonResponse: prefersJsonResponse(messages),
@@ -698,6 +713,10 @@ export async function handleMcpRequest(
   res.on('close', () => {
     transport.close().catch(() => {});
     server.close().catch(() => {});
+    if (tracker) {
+      const flushed = tracker.flush();
+      if (opts.waitUntil) opts.waitUntil(flushed);
+    }
   });
 
   await server.connect(transport);

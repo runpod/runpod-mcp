@@ -113,5 +113,9 @@
     "runpod",
     "server",
     "api"
-  ]
+  ],
+  "optionalDependencies": {
+    "@posthog/mcp": "^1.10.0",
+    "posthog-node": "^6.3.0"
+  }
 }
