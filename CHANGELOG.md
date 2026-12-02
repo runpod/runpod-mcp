@@ -1,5 +1,23 @@
 # @runpod/mcp-server
 
+## 6.0.0
+
+### Major Changes
+
+- 8994cff: Tool results are now compact JSON instead of JSON indented by two spaces. A result under its size cap costs about 13 to 19% fewer tokens on Claude Haiku 5.5 (measured on two results; see the PR for the full breakdown). A list page that reaches the 24,000-byte budget, which measures the text as sent, holds more rows instead: about a fifth more on flat lists such as `list-guides`, more on nested rows such as Pods, so walking a long list takes fewer calls. Set `MCP_PRETTY_RESPONSES=true` to switch back to indented JSON.
+
+  One change keeps agents paging correctly on compact results: `pagination.nextCursor` is now masked, so decoding it shows no readable fields; some models had rebuilt readable cursors instead of copying them. The connect instructions say to pass `nextCursor` exactly as returned. Text results such as READMEs are unchanged.
+
+  Breaking: a `nextCursor` issued before this update is rejected with `invalid_cursor` (the error's hint says to omit `cursor` and start from the first page) — a one-time break for any walk in flight across the upgrade, including on the hosted server while old and new instances run side by side during a deploy.
+
+### Patch Changes
+
+- 8094adc: Three recovery hints in failed tool results now point the agent the right way. A 408 on a create, update, delete or job submission is reported as possibly applied (`outcome_unknown`), like a 5xx, so the agent checks before resubmitting instead of risking a duplicate. A `deploy-hub-repo` whose catalog read fails, before anything is deployed, is no longer reported as possibly applied, so the agent can retry it. Calling a tool name the server does not serve now returns close tool-name suggestions instead of advice to verify a resource id.
+- ee6dc4d: Server instructions now point agents at `exec-pod` for running commands in a Pod. The old line said the tools manage infrastructure only and do not do SSH sessions, which predates `exec-pod` and led agents to hand command-only setup tasks back to the user. The new text also states the call limits: argv without a shell, 1 MiB per output stream, a 25-second wait (a timed-out command is stopped, except on a sandboxed runtime), and a 409 while the container starts. Interactive SSH sessions, terminals, file transfer and local image builds are still named as out of scope.
+- 59f6feb: Update `@runpod/plugin-knowledge` from 2.3.0 to 2.4.1, so `list-guides` and `read-guide` serve the latest plugin guides.
+
+  Update run: https://github.com/runpod/runpod-mcp/actions/runs/46735697457
+
 ## 5.1.0
 
 ### Minor Changes
