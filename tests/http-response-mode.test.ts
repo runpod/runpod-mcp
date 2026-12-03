@@ -1,7 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { IncomingMessage, ServerResponse } from 'node:http';
+import { ServerResponse } from 'node:http';
 
 import {
   bodyIsCheckable,
@@ -12,6 +12,7 @@ import {
   summarizeRpc,
 } from '#src/http';
 import { responseHoldingTools } from '#src/specgen/server';
+import { chunkText, withRawHeaders } from './fake-http.js';
 
 // ============== Response mode: JSON for the handshake, SSE for tool calls ==============
 // The CDN compresses application/json and never text/event-stream, so every
@@ -207,23 +208,27 @@ class FakeResponse extends EventEmitter {
   writeHead(statusCode: number, hdrs?: Record<string, string>) {
     this.statusCode = statusCode;
     this.written.statusCode = statusCode;
-    this.written.headers = { ...(this.written.headers ?? {}), ...(hdrs ?? {}) };
+    // Header names are case-insensitive; store them lowercase, as Node does.
+    const lower = Object.fromEntries(
+      Object.entries(hdrs ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+    );
+    this.written.headers = { ...(this.written.headers ?? {}), ...lower };
     return this;
   }
   setHeader(name: string, value: string | number | readonly string[]) {
     this.written.headers = {
       ...(this.written.headers ?? {}),
-      [name]: String(value),
+      [name.toLowerCase()]: String(value),
     };
     return this;
   }
   flushHeaders() {}
-  write(chunk: string) {
-    this.written.chunks.push(String(chunk));
+  write(chunk: unknown) {
+    this.written.chunks.push(chunkText(chunk));
     return true;
   }
-  end(chunk?: string) {
-    if (chunk !== undefined) this.written.chunks.push(String(chunk));
+  end(chunk?: unknown) {
+    if (chunk !== undefined) this.written.chunks.push(chunkText(chunk));
     this.writableFinished = true;
     this.emit('finish');
     this.finish();
@@ -231,7 +236,7 @@ class FakeResponse extends EventEmitter {
 }
 
 function fakeReqRes(body: unknown, headers: Record<string, string> = {}) {
-  const req = {
+  const req = withRawHeaders({
     method: 'POST',
     url: '/',
     headers: {
@@ -245,7 +250,7 @@ function fakeReqRes(body: unknown, headers: Record<string, string> = {}) {
     },
     body,
     socket: { remoteAddress: '127.0.0.1' },
-  } as unknown as IncomingMessage;
+  });
 
   const written: Written = { chunks: [] };
   let finish!: () => void;
@@ -264,7 +269,7 @@ describe('handleMcpRequest — response mode', () => {
     await handleMcpRequest(req, res, { verifyCredential: validCredential });
     await finished;
     assert.equal(written.statusCode, 200);
-    assert.equal(written.headers?.['Content-Type'], 'application/json');
+    assert.equal(written.headers?.['content-type'], 'application/json');
     const parsed = JSON.parse(written.chunks.join('')) as {
       id: number;
       result: { tools: Array<{ name: string }> };
@@ -277,7 +282,7 @@ describe('handleMcpRequest — response mode', () => {
     const { req, res, written, finished } = fakeReqRes(init());
     await handleMcpRequest(req, res, { verifyCredential: validCredential });
     await finished;
-    assert.equal(written.headers?.['Content-Type'], 'application/json');
+    assert.equal(written.headers?.['content-type'], 'application/json');
     const parsed = JSON.parse(written.chunks.join('')) as {
       id: number;
       result: { serverInfo: { name: string } };
@@ -309,7 +314,7 @@ describe('handleMcpRequest — response mode', () => {
     await handleMcpRequest(req, res, { verifyCredential: validCredential });
     await finished;
     assert.equal(written.statusCode, 200);
-    assert.equal(written.headers?.['Content-Type'], 'application/json');
+    assert.equal(written.headers?.['content-type'], 'application/json');
     assert.match(written.chunks.join(''), /no-such-tool/);
   });
 
@@ -322,7 +327,7 @@ describe('handleMcpRequest — response mode', () => {
     await handleMcpRequest(req, res, { verifyCredential: validCredential });
     await finished;
     assert.equal(written.statusCode, 200);
-    assert.equal(written.headers?.['Content-Type'], 'text/event-stream');
+    assert.equal(written.headers?.['content-type'], 'text/event-stream');
     const stream = written.chunks.join('');
     assert.match(stream, /^event: message\ndata: /m);
     assert.match(stream, /"id":3/);

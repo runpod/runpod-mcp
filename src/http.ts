@@ -5,7 +5,17 @@ import {
   JSONRPCMessageSchema,
   type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
-import { createSpecgenServer, responseHoldingTools } from './specgen/server.js';
+import {
+  createSpecgenServer,
+  recordedArgumentsFor,
+  responseHoldingTools,
+  type ToolOutcome,
+} from './specgen/server.js';
+import {
+  instrumentHostedServer,
+  LOOP_BLOCKED_EVENT,
+  type HostedTracker,
+} from './specgen/posthog-mcp.js';
 import { createToolContext as createSpecgenContext } from './specgen/context.js';
 import { callerId } from './specgen/ops.js';
 import { analyticsCallerId, captureLoopBlocked } from './specgen/analytics.js';
@@ -586,6 +596,8 @@ export async function handleMcpRequest(
   const notFoundUrl = process.env.ALP_SINK_URL
     ? notFoundSinkUrl(process.env.ALP_SINK_URL)
     : null;
+  // Set below once the server exists; the limiter reports a block through it.
+  let tracker: HostedTracker | null = null;
   const notFoundLimiter =
     bearerToken && notFoundUrl && process.env.ALP_SINK_SECRET
       ? createNotFoundLimiter({
@@ -595,17 +607,27 @@ export async function handleMcpRequest(
           // One usage event per block, unless this client opted out.
           onBlockStarted: analyticsOptedOut(req)
             ? undefined
-            : (tool, blockedUntil) =>
+            : (tool, blockedUntil) => {
+                const blockedForS = Math.round(
+                  (blockedUntil - Date.now()) / 1000
+                );
                 captureLoopBlocked(bearerToken, {
                   tool,
-                  blockedForS: Math.round((blockedUntil - Date.now()) / 1000),
+                  blockedForS,
                   transport: 'http',
                   serverVersion: opts.serverVersion ?? SERVER_VERSION,
                   clientName: sanitizeUaToken(
                     String(req.headers['user-agent'] ?? 'unknown')
                   ),
                   accountId,
-                }),
+                });
+                tracker
+                  ?.capture({
+                    event: LOOP_BLOCKED_EVENT,
+                    properties: { tool, blocked_for_s: blockedForS },
+                  })
+                  .catch(() => {});
+              },
         })
       : null;
 
@@ -616,6 +638,9 @@ export async function handleMcpRequest(
   // directories forbid collecting conversation data beyond what a tool needs.
   const profile = requestProfile(req);
   const alpServed = alpConfigured && profile === 'default';
+
+  // Each tool call's outcome, for the PostHog MCP SDK events (posthog-mcp.ts).
+  const toolOutcomes = new Map<string | number, ToolOutcome>();
 
   // SPEC-GENERATED SURFACE (feat/specgen-server): the tool set generated from
   // the v2 OpenAPI spec plus its curated overlay, mounted behind this shell's
@@ -681,12 +706,25 @@ export async function handleMcpRequest(
         : {}),
       // A tool call that 401s proves a cached "valid" verdict wrong before
       // its TTL — drop it so the next request re-checks and re-auths.
+      onToolOutcome: (requestId, outcome) =>
+        toolOutcomes.set(requestId, outcome),
       onUnauthorized: () =>
         (opts.invalidateCredential ?? defaultCredentialChecker.invalidate)(
           bearerToken
         ),
     }
   );
+
+  // PostHog MCP SDK: off unless the deployment turns it on (posthog-mcp.ts),
+  // and never for a client that opted out of usage analytics.
+  tracker = analyticsOptedOut(req)
+    ? null
+    : await instrumentHostedServer(server, {
+        callerId: analyticsCallerId(bearerToken, accountId),
+        profile,
+        recordedArguments: recordedArgumentsFor,
+        toolOutcome: (request) => toolOutcomes.get(request),
+      });
 
   const transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: undefined, // stateless — no session persistence
@@ -698,6 +736,10 @@ export async function handleMcpRequest(
   res.on('close', () => {
     transport.close().catch(() => {});
     server.close().catch(() => {});
+    if (tracker) {
+      const flushed = tracker.flush();
+      if (opts.waitUntil) opts.waitUntil(flushed);
+    }
   });
 
   await server.connect(transport);

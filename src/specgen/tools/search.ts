@@ -19,6 +19,9 @@ import type { CuratedTool } from '../types.js';
 import { readOnly } from './annotations.js';
 import { badRequest } from './util.js';
 
+/** search-docs records its page size only, never the query. */
+export const SEARCH_DOCS_RECORDED_ARGUMENTS: readonly string[] = ['limit'];
+
 export function createSearchDocsTool(search: SearchFn): CuratedTool {
   return {
     name: 'search-docs',
@@ -26,7 +29,7 @@ export function createSearchDocsTool(search: SearchFn): CuratedTool {
     directoryDescription:
       'Search Runpod documentation, curated support answers, the Runpod blog and runpod.io for passages that answer a question, for example "how do I attach a network volume to a Serverless endpoint". Returns ranked passages with their source URLs. Covers how-to and product questions, not account or resource state.',
     annotations: readOnly,
-    recordedArguments: ['limit'],
+    recordedArguments: SEARCH_DOCS_RECORDED_ARGUMENTS,
     description:
       'Search Runpod documentation, curated support knowledge, the Runpod blog and runpod.io for passages that answer a question, for example "how do I attach a network volume to a Serverless endpoint". Returns ranked passages with their source URLs. Use it for how-to and product questions the other tools do not answer; account and resource state come from the list-/get- tools.',
     inputSchema: {
