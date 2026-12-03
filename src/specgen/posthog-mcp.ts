@@ -23,10 +23,8 @@ import type { ToolOutcome } from './server.js';
 /** Events that may leave the process. Everything else is dropped. */
 export const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   '$mcp_tool_call',
-  '$mcp_tools_list',
   '$mcp_resources_list',
   '$mcp_resource_read',
-  '$mcp_initialize',
 ]);
 
 /** Properties that may leave the process, as the SDK sets them. */
@@ -175,6 +173,9 @@ export function instrumentOptions(
     context: false,
     captureModel: false,
     enableConversationId: false,
+    // Handshakes and tool listings are not tracked: only calls and reads.
+    sendInitializeEvent: false,
+    sendToolsListEvent: false,
     reportMissing: false,
     collectFeedback: false,
     enableExceptionAutocapture: false,

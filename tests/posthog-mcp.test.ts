@@ -44,6 +44,8 @@ describe('filterEvent', () => {
   it('drops every event outside the allowlist', () => {
     for (const name of [
       '$exception',
+      '$mcp_initialize',
+      '$mcp_tools_list',
       '$mcp_missing_capability',
       '$mcp_feedback',
       '$mcp_prompt_get',
@@ -227,8 +229,16 @@ describe('instrumented server', () => {
           assert.deepEqual(rb, ra);
         }
         await wrapped.analytics?.flush();
-        assert.ok(wrapped.sent.length > 0, 'nothing was captured');
+        // Only calls and reads are tracked: the directory branch lists tools
+        // and calls none, so it sends nothing.
+        assert.equal(
+          wrapped.sent.length > 0,
+          profile === 'default',
+          'captured events'
+        );
         for (const e of wrapped.sent) {
+          assert.notEqual(e.event, '$mcp_initialize');
+          assert.notEqual(e.event, '$mcp_tools_list');
           assert.ok(ALLOWED_EVENTS.has(e.event), e.event);
           for (const key of Object.keys(e.properties)) {
             assert.ok(
