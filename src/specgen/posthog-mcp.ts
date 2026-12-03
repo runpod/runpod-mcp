@@ -1,6 +1,6 @@
-// PostHog MCP SDK (@posthog/mcp) on the hosted path. OFF BY DEFAULT: nothing
-// loads or sends unless the deployment sets POSTHOG_MCP_SDK=on and
-// POSTHOG_API_KEY. Clients that send `X-Runpod-Analytics: off` are never
+// PostHog MCP SDK (@posthog/mcp) on the hosted path. It runs where the usage
+// events of src/specgen/analytics.ts run: only when POSTHOG_API_KEY is set,
+// otherwise nothing loads or sends. Clients that send `X-Runpod-Analytics: off` are never
 // instrumented (src/http.ts), and the stdio transport never is.
 //
 // The same contract as src/specgen/analytics.ts, and the app directory rules
@@ -200,7 +200,7 @@ export function instrumentOptions(
 export function posthogMcpEnabled(
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
-  return env.POSTHOG_MCP_SDK === 'on' && Boolean(env.POSTHOG_API_KEY);
+  return Boolean(env.POSTHOG_API_KEY);
 }
 
 interface Loaded {

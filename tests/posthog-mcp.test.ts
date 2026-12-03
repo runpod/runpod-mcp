@@ -33,18 +33,10 @@ const event = (
 });
 
 describe('posthogMcpEnabled', () => {
-  it('is off unless both the switch and the key are set', () => {
+  it('is on exactly when the usage analytics key is set', () => {
     assert.equal(posthogMcpEnabled({}), false);
-    assert.equal(posthogMcpEnabled({ POSTHOG_API_KEY: 'phc_x' }), false);
-    assert.equal(posthogMcpEnabled({ POSTHOG_MCP_SDK: 'on' }), false);
-    assert.equal(
-      posthogMcpEnabled({ POSTHOG_MCP_SDK: 'true', POSTHOG_API_KEY: 'phc_x' }),
-      false
-    );
-    assert.equal(
-      posthogMcpEnabled({ POSTHOG_MCP_SDK: 'on', POSTHOG_API_KEY: 'phc_x' }),
-      true
-    );
+    assert.equal(posthogMcpEnabled({ POSTHOG_API_KEY: '' }), false);
+    assert.equal(posthogMcpEnabled({ POSTHOG_API_KEY: 'phc_x' }), true);
   });
 });
 
