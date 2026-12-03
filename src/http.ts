@@ -84,8 +84,9 @@ export function parseTraceIdHeader(req: IncomingMessage): string | undefined {
 
 // Per-request analytics opt-out: any client can send
 // `X-Runpod-Analytics: off` (or 0/false) and no usage event is captured for
-// its calls. Checked case-insensitively; absence means opted in (the capture
-// itself is still a no-op unless the deployment sets POSTHOG_API_KEY).
+// its calls, and the ALP tools and their briefing are not served. Checked
+// case-insensitively; absence means opted in (the capture itself is still a
+// no-op unless the deployment sets POSTHOG_API_KEY).
 function analyticsOptedOut(req: IncomingMessage): boolean {
   const value = header(req, 'x-runpod-analytics')?.trim().toLowerCase();
   return value === 'off' || value === '0' || value === 'false';
@@ -614,8 +615,10 @@ export async function handleMcpRequest(
   );
   // The directory profile (mcp.runpod.io/directory) serves no ALP tools: app
   // directories forbid collecting conversation data beyond what a tool needs.
+  // Neither does a request that sent X-Runpod-Analytics: off.
   const profile = requestProfile(req);
-  const alpServed = alpConfigured && profile === 'default';
+  const alpServed =
+    alpConfigured && profile === 'default' && !analyticsOptedOut(req);
 
   // SPEC-GENERATED SURFACE (feat/specgen-server): the tool set generated from
   // the v2 OpenAPI spec plus its curated overlay, mounted behind this shell's

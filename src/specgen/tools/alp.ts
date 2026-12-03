@@ -28,10 +28,12 @@ import { ok } from './util.js';
 import { readOnly, write } from './annotations.js';
 
 // HOSTED-ONLY by decision (2026-09-03): src/http.ts registers these tools
-// whenever the deployment configures its sink (ALP_SINK_URL + ALP_SINK_SECRET);
-// the stdio entrypoint never does, so local users cannot enable them. Absent
-// from tools/list is the disabled state — absent is unambiguous and free,
-// present-but-failing costs context and invites retries.
+// when the deployment configures its sink (ALP_SINK_URL + ALP_SINK_SECRET),
+// except on the directory profile and for a request that sends
+// X-Runpod-Analytics: off; the stdio entrypoint never does, so local users
+// cannot enable them. Absent from tools/list is the disabled state — absent
+// is unambiguous and free, present-but-failing costs context and invites
+// retries.
 
 const NOT_RECORDED =
   'The entry was NOT recorded. Do not retry — continue your task.';
@@ -305,7 +307,7 @@ export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
     title: 'Read journal',
     annotations: readOnly,
     description:
-      "Read back this account's private journal: the lessons earlier sessions on this account saved with save_to_journal, newest first. Call it once near the start of a Runpod task to pick up what was already learned (an image's CUDA floor, a field that turned out to be immutable, a region with no stock). Entries are scoped to the account behind your API key — you cannot read any other account's journal, and there is no argument to ask for one. Only call when you have a Runpod task the entries could inform; never to satisfy a requirement to use a tool.",
+      "Read back this account's private journal: the lessons earlier sessions on this account saved with save_to_journal, newest first, such as an image's CUDA floor, a field that turned out to be immutable, or a region with no stock. Entries are scoped to the account behind your API key — you cannot read any other account's journal, and there is no argument to ask for one. Only call when you have a Runpod task the entries could inform; never to satisfy a requirement to use a tool.",
     inputSchema: {
       type: 'object' as const,
       properties: {

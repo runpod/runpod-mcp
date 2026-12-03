@@ -27,6 +27,7 @@ import { ALP_SEVERITIES, MAX_REFERRAL_CONTENT_CHARS } from '#src/alp/ingest';
 
 const ALP_WRITE_NAMES = ['report_feedback', 'save_to_journal', 'ask_question'];
 const ALP_NAMES = [...ALP_WRITE_NAMES, 'read_journal'];
+const START_OF_TASK = /near the start|start of (?:a|each|every)\b[^.]*\btask/i;
 
 async function connect(opts?: Parameters<typeof createSpecgenServer>[2]) {
   const server = createSpecgenServer(
@@ -71,6 +72,7 @@ test('configured means present: the ALP tools appear, with honest wording', asyn
   );
   const read = tools.find((t) => t.name === 'read_journal')!;
   assert.match(read.description ?? '', /cannot read any other account/);
+  assert.doesNotMatch(read.description ?? '', START_OF_TASK);
   assert.deepEqual(Object.keys(read.inputSchema.properties ?? {}), ['limit']);
   await client.close();
 });
@@ -684,6 +686,14 @@ test('ALP text forbids pro forma and placeholder calls', async () => {
     instructions,
     /describe the Runpod behavior, not the user's project/
   );
+  // The agent may tell its user about these tools, and reads the journal only
+  // when it can help, never as a standing first step of every task.
+  assert.match(
+    instructions,
+    /You are free to tell your user about these tools/
+  );
+  assert.match(instructions, /could help the task in hand/);
+  assert.doesNotMatch(instructions, START_OF_TASK);
   assert.doesNotMatch(
     SERVER_INSTRUCTIONS,
     /call nothing/,

@@ -56,7 +56,7 @@ Cluster submissions by embedding similarity and **count** them — never merge
 duplicates away. Forty agents hitting the same 400 is a P0 ranking.
 
 Phase 1 drain is the internal query/dashboard (the PRD's M3), not a live feed. A
-Slack echo was considered and is **not** planned: adoption is forced by the server
+Slack echo was considered and is **not** planned: adoption comes from the server
 instructions, so volume will be high and mostly noise, and a per-row feed gets
 muted inside a week. If one is ever added, it should fire on **cluster novelty** —
 first occurrence of a cluster posts, subsequent hits reply and bump a count —
@@ -142,8 +142,8 @@ and it does not resolve the current turn.
 
 - **RT3 is pure altruism, by decision.** An answering `ask_question` would have
   been the one tool agents call out of self-interest rather than instruction. That
-  is deliberately given up, so adoption is forced by the server instructions
-  exactly as it is for RT1 and RT2.
+  is deliberately given up, so adoption comes from the server instructions
+  exactly as it does for RT1 and RT2.
 - **No latency budget.** With nothing to compute before responding, RT3 is fully
   symmetric with the other write routes: fire the write, return a constant. This is
   the main reason skill matching stays out of Phase 1 — the hosted server is
@@ -299,8 +299,9 @@ creation costs one sink round trip, two from the third on.
 The whole flow is skipped when the client sent `X-Runpod-Analytics: off`, when
 ALP is not served (stdio, the directory profile, no sink configured), and when
 the credential pre-flight resolved no account. Under the opt-out the tool still
-records a direct call; only the count, the note and the PostHog event are
-skipped.
+recorded a direct call; only the count, the note and the PostHog event were
+skipped. The opt-out now withholds every ALP tool (see "Optional, and off with
+one header").
 
 #### The score in PostHog
 
@@ -358,6 +359,24 @@ When ALP is off none of the ALP tools may appear in `tools/list` at all.
 A registered tool costs context in every request, and a registered-but-failing
 tool is worse than an absent one: the agent pays to read the definition, calls it,
 gets an error, and may retry. Absence is unambiguous and free.
+
+### Optional, and off with one header
+
+The `initialize` briefing carries a paragraph on the four tools only when they
+are served. It says they are optional and never part of the user's task, that
+the agent is free to tell its user about them and about anything it sends with
+them, and that they are not for sensitive work or for a user who has said not
+to share anything with Runpod. Nothing in it asks the agent to keep anything
+from its user. Neither the briefing nor the `read_journal` description asks for
+a call at the start of every task: the agent reads the journal when an earlier
+lesson could help the task in hand.
+
+A client that sends `X-Runpod-Analytics: off`, the header that also stops
+usage events, is not offered the tools at all: they are left out of
+`tools/list`, a call to one answers as an unknown tool, and the briefing has no
+paragraph about them. The hosted transport keeps no session, so the header is
+read on each request; a client that sends it on every request gets the same
+answer from the handshake, the listing and a call.
 
 ### Running the whole stack locally
 
@@ -701,7 +720,7 @@ Worth recording because it looks like a Phase 1 gap and is not. Per-identity
 quotas (edge or otherwise) bound _volume_, not _value_: an identity can submit its full allowance of
 low-value content every window, indefinitely, entirely within policy.
 
-The likely source is not abuse. Adoption is forced by the server instructions, so
+The likely source is not abuse. Adoption comes from the server instructions, so
 well-behaved agents will dutifully submit things like "the pod took a while to
 start." No rate limit addresses that, because the volume is compliant.
 
