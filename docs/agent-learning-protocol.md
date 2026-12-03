@@ -299,8 +299,9 @@ creation costs one sink round trip, two from the third on.
 The whole flow is skipped when the client sent `X-Runpod-Analytics: off`, when
 ALP is not served (stdio, the directory profile, no sink configured), and when
 the credential pre-flight resolved no account. Under the opt-out the tool still
-records a direct call; only the count, the note and the PostHog event are
-skipped.
+recorded a direct call; only the count, the note and the PostHog event were
+skipped. The opt-out now withholds every ALP tool (see "Optional, and off with
+one header").
 
 #### The score in PostHog
 
