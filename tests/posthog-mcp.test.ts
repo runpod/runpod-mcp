@@ -6,6 +6,7 @@ import { instrument } from '@posthog/mcp';
 
 import {
   ALLOWED_EVENTS,
+  LOOP_BLOCKED_EVENT,
   filterEvent,
   instrumentOptions,
   posthogMcpEnabled,
@@ -17,6 +18,7 @@ import {
   type ToolOutcome,
 } from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
+import { SURFACE_VERSION } from '#src/specgen/analytics';
 
 const input = {
   profile: 'default' as const,
@@ -88,6 +90,8 @@ describe('filterEvent', () => {
       '$mcp_tool_name',
       '$process_person_profile',
       'profile',
+      'surface_version',
+      'transport',
     ]);
     assert.equal(out.properties.$process_person_profile, false);
     assert.equal(out.options?.process_person_profile, false);
@@ -313,6 +317,95 @@ describe('tool outcome on the SDK event', () => {
       assert.equal(byTool['list-guides']?.error_class, undefined);
       assert.equal(byTool['get-pod']?.status, 400);
       assert.equal(byTool['get-pod']?.error_class, 'validation');
+    } finally {
+      await wrapped.close();
+    }
+  });
+
+  it('a guide read carries its guide kind', async () => {
+    const wrapped = await connect('default', true);
+    try {
+      await wrapped.client.callTool({
+        name: 'read-guide',
+        arguments: { id: 'golden-path/06-dev-pod' },
+      });
+      await wrapped.analytics?.flush();
+      const call = wrapped.sent.find((e) => e.event === '$mcp_tool_call');
+      assert.equal(call?.properties.guide_kind, 'golden-path');
+    } finally {
+      await wrapped.close();
+    }
+  });
+
+  it('keeps a guide kind on the default profile only, and only a plain label', () => {
+    const props = { $mcp_tool_name: 'read-guide', guide_kind: 'reference' };
+    assert.equal(
+      filterEvent(event('$mcp_tool_call', props), input)?.properties.guide_kind,
+      'reference'
+    );
+    assert.equal(
+      filterEvent(event('$mcp_tool_call', props), {
+        ...input,
+        profile: 'directory',
+      })?.properties.guide_kind,
+      undefined
+    );
+    assert.equal(
+      filterEvent(
+        event('$mcp_tool_call', { guide_kind: 'Free text, from a client' }),
+        input
+      )?.properties.guide_kind,
+      undefined
+    );
+  });
+
+  it('marks every event with the hosted transport and the surface version', () => {
+    const out = filterEvent(event('$mcp_tool_call', {}), input);
+    assert.equal(out?.properties.transport, 'http');
+    assert.equal(out?.properties.surface_version, SURFACE_VERSION);
+  });
+});
+
+describe('loop-blocked event', () => {
+  it('keeps the tool and the block length, nothing else', () => {
+    const out = filterEvent(
+      event(LOOP_BLOCKED_EVENT, {
+        tool: 'get-pod',
+        blocked_for_s: 600,
+        note: 'anything else',
+      }),
+      input
+    );
+    assert.equal(out?.properties.tool, 'get-pod');
+    assert.equal(out?.properties.blocked_for_s, 600);
+    assert.equal(out?.properties.note, undefined);
+    const bad = filterEvent(
+      event(LOOP_BLOCKED_EVENT, {
+        tool: 'not a tool name!',
+        blocked_for_s: -1,
+      }),
+      input
+    );
+    assert.equal(bad?.properties.tool, undefined);
+    assert.equal(bad?.properties.blocked_for_s, undefined);
+  });
+
+  it('is sent through the SDK with the caller id', async () => {
+    const wrapped = await connect('default', true);
+    try {
+      await wrapped.analytics?.capture({
+        event: LOOP_BLOCKED_EVENT,
+        properties: { tool: 'get-pod', blocked_for_s: 600 },
+      });
+      await wrapped.analytics?.flush();
+      const sent = wrapped.sent.find((e) => e.event === LOOP_BLOCKED_EVENT);
+      assert.equal(sent?.properties.tool, 'get-pod');
+      assert.equal(sent?.properties.blocked_for_s, 600);
+      assert.equal(
+        (sent as { distinctId?: string } | undefined)?.distinctId ??
+          sent?.distinct_id,
+        'a:0123456789abcdef'
+      );
     } finally {
       await wrapped.close();
     }

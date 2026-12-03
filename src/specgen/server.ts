@@ -184,6 +184,8 @@ export interface ToolOutcome {
   status: number;
   errorClass?: ErrorClass;
   blockedBy?: string;
+  /** Kind of the guide read-guide resolved; never set on the directory profile. */
+  guideKind?: string;
 }
 
 /** The argument names a served tool allowlists for usage events. */
@@ -467,9 +469,13 @@ export function createSpecgenServer(
       });
     }
     opts.onToolResult?.(request.params.name, result.status);
+    const guideKind = directory
+      ? undefined
+      : curated?.recordedGuideKind?.(args);
     reportOutcome({
       status: result.status,
       ...(result.ok ? {} : { errorClass: errorClass(result) }),
+      ...(guideKind ? { guideKind } : {}),
     });
     // A 401 from the API proves a cached "valid" credential verdict wrong
     // before its TTL — let the shell drop it.

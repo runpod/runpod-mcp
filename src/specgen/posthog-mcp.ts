@@ -16,15 +16,20 @@
 //   profiles off and GeoIP off.
 
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { recordedArgumentValues } from './analytics.js';
+import { recordedArgumentValues, SURFACE_VERSION } from './analytics.js';
 import { sanitizeUaToken } from '../_shared/tracking.js';
 import type { ToolOutcome } from './server.js';
+
+/** Custom event for a 404 loop block (src/specgen/not-found-limiter.ts), sent
+ *  through the SDK so it carries the call's session. */
+export const LOOP_BLOCKED_EVENT = 'mcp_loop_blocked';
 
 /** Events that may leave the process. Everything else is dropped. */
 export const ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   '$mcp_tool_call',
   '$mcp_resources_list',
   '$mcp_resource_read',
+  LOOP_BLOCKED_EVENT,
 ]);
 
 /** Properties that may leave the process, as the SDK sets them. */
@@ -68,6 +73,8 @@ export interface EventFilterInput {
 }
 
 const LIMITER_REASON = /^[a-z][a-z0-9_-]{0,39}$/;
+const GUIDE_KIND = /^[a-z][a-z-]{0,39}$/;
+const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The outcome as event properties: HTTP status, failure category, limiter. */
 export function outcomeProperties(
@@ -78,6 +85,7 @@ export function outcomeProperties(
     status: outcome.status,
     ...(outcome.errorClass ? { error_class: outcome.errorClass } : {}),
     ...(outcome.blockedBy ? { blocked_by: outcome.blockedBy } : {}),
+    ...(outcome.guideKind ? { guide_kind: outcome.guideKind } : {}),
   };
 }
 
@@ -132,6 +140,25 @@ export function filterEvent(
   ) {
     properties.blocked_by = source.blocked_by;
   }
+  if (
+    input.profile !== 'directory' &&
+    typeof source.guide_kind === 'string' &&
+    GUIDE_KIND.test(source.guide_kind)
+  ) {
+    properties.guide_kind = source.guide_kind;
+  }
+  if (event.event === LOOP_BLOCKED_EVENT) {
+    if (typeof source.tool === 'string' && TOOL_NAME.test(source.tool)) {
+      properties.tool = source.tool;
+    }
+    if (
+      typeof source.blocked_for_s === 'number' &&
+      Number.isInteger(source.blocked_for_s) &&
+      source.blocked_for_s >= 0
+    ) {
+      properties.blocked_for_s = source.blocked_for_s;
+    }
+  }
   const tool = source.$mcp_tool_name;
   const parameters = source.$mcp_parameters;
   // The directory profile records which tool ran, never what was asked.
@@ -151,6 +178,9 @@ export function filterEvent(
     }
   }
   properties.profile = input.profile;
+  // The SDK runs on the hosted path only.
+  properties.transport = 'http';
+  properties.surface_version = SURFACE_VERSION;
   properties.$process_person_profile = false;
   return {
     event: event.event,
@@ -204,12 +234,21 @@ export function posthogMcpEnabled(
   return Boolean(env.POSTHOG_API_KEY);
 }
 
+/** What instrument() returns that the hosted path uses. */
+export interface HostedTracker {
+  flush(): Promise<void>;
+  capture(event: {
+    event: string;
+    properties?: Record<string, unknown>;
+  }): Promise<void>;
+}
+
 interface Loaded {
   instrument: (
     server: unknown,
     posthog: unknown,
     options: unknown
-  ) => { flush(): Promise<void> };
+  ) => HostedTracker;
   posthog: unknown;
 }
 
@@ -247,7 +286,7 @@ export async function instrumentHostedServer(
   server: Server,
   input: EventFilterInput & { callerId: string },
   env: NodeJS.ProcessEnv = process.env
-): Promise<{ flush(): Promise<void> } | null> {
+): Promise<HostedTracker | null> {
   if (!posthogMcpEnabled(env)) return null;
   const loaded = await load(env);
   if (!loaded) return null;
