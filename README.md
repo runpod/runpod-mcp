@@ -169,6 +169,8 @@ runpod/test-output:0.0.1, GPU pool AMPERE_80, 0 min workers, 3 max workers.
 
 Endpoints are image-based — pass an image and a GPU pool (a `pool` value from `list-gpu-types`), not a template.
 
+A create request gets the plan and its hourly price first: the briefing the server gives your agent has it wait for your go before anything that bills (a Pod, an endpoint, a volume, a cluster), restate the price when it changes, and list what it created when the work is done. When nobody can reply in the conversation, such as a scheduled or headless run, it puts the plan and price in its output instead, creates only what the task asked for, and never creates a cluster.
+
 See [`docs/configuration.md`](docs/configuration.md) for host overrides, private image pull (registry credentials vs ECR delegation), and large-output handling.
 
 ## Security

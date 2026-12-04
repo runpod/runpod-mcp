@@ -120,6 +120,31 @@ test('instructions name reconnecting as the way to get current instructions', ()
   assert.match(SERVER_INSTRUCTIONS, /current instructions/);
 });
 
+// A request to create something is not the go to spend: every billable create,
+// not only a cluster, waits for the user's go, and a changed price needs a new
+// one. Each case lists the words its sentence must contain, in any order, so
+// the rule can be reworded without breaking the test.
+test('instructions have every billable create wait for the user', () => {
+  const rule = SERVER_INSTRUCTIONS.split('\n\n').find((paragraph) =>
+    /every billable create/i.test(paragraph)
+  );
+  assert.ok(rule, 'no paragraph has the billable create rule');
+  const sentences = rule
+    .split(/(?<=\.)\s+/)
+    .map((sentence) => new Set(sentence.toLowerCase().match(/[a-z']+/g)));
+  const cases = {
+    'a go in this conversation': ['only', 'after', 'go', 'conversation'],
+    'a new go for a new price': ['price', 'changes', 'wait', 'new', 'go'],
+    'nobody to reply, no cluster': ['nobody', 'output', 'never', 'cluster'],
+    'a list of what was created': ['list', 'created'],
+  };
+  for (const [name, words] of Object.entries(cases))
+    assert.ok(
+      sentences.some((sentence) => words.every((word) => sentence.has(word))),
+      name
+    );
+});
+
 test('every journey the instructions route to is a served guide', () => {
   const routed = [
     ...SERVER_INSTRUCTIONS.matchAll(/\bread(?:s|-guide)? (runpod-[a-z-]+)/g),
