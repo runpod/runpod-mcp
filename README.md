@@ -110,7 +110,9 @@ To join a call to your own request log, send `X-Trace-ID: <id>` to the hosted se
 
 ### AI feedback
 
-The hosted server also offers your agent four optional AI feedback tools: `report_feedback` (a Runpod tool or doc misbehaved or surprised it), `ask_question` (it was stuck and the tools and docs had no answer; no answer comes back), `save_to_journal` (a lesson about using Runpod, private to your account) and `read_journal` (reads your account's saved lessons back). The briefing the server gives your agent says these tools are optional, that it may tell you about them, and that it should not use them for sensitive work or when you have said not to share anything with Runpod. Runpod reviews what is sent to improve its tools and docs, and journal entries are not shown to other accounts. To turn AI feedback off, send the header `X-Runpod-Analytics: off`: the server then neither lists these tools nor describes them in its briefing, and a call to one fails as an unknown tool. Running locally, the server never offers them.
+The hosted server also offers your agent four optional AI feedback tools: `report_feedback` (a Runpod tool or doc misbehaved or surprised it), `ask_question` (it was stuck and the tools and docs had no answer; no answer comes back), `save_to_journal` (a lesson about using Runpod, private to your account) and `read_journal` (reads your account's saved lessons back). The briefing the server gives your agent says these tools are optional, that it may tell you about them, and that it should not use them for sensitive work or when you have said not to share anything with Runpod.
+
+Nothing is sent until your account has said yes. The first time your agent has something to send, the tool returns a question for you instead of sending it. The question says what each item carries: what it is about, one sentence on what your agent was trying to do, and which model it runs on. Runpod also stores your account and the name and version of the client that sent the item. Your agent records your answer with a fifth tool, `set_ai_feedback_consent`, and the hosted server keeps it for your account, so you are asked once, not in every session or by every key. You can withdraw a yes at any time by telling your agent no. A no stops AI feedback for the whole account, whoever on the account gave it, and a later yes does not undo it. Runpod reviews what is sent to improve its tools and docs, and journal entries are not shown to other accounts. To turn AI feedback off, send the header `X-Runpod-Analytics: off`: the server then neither lists these tools nor describes them in its briefing, and a call to one fails as an unknown tool. Running locally, the server never offers them.
 
 ## Run locally with `npx`
 
@@ -172,6 +174,8 @@ runpod/test-output:0.0.1, GPU pool AMPERE_80, 0 min workers, 3 max workers.
 ```
 
 Endpoints are image-based — pass an image and a GPU pool (a `pool` value from `list-gpu-types`), not a template.
+
+A create request gets the plan and its hourly price first: the briefing the server gives your agent has it wait for your go before anything that bills (a Pod, an endpoint, a volume, a cluster), restate the price when it changes, and list what it created when the work is done. When nobody can reply in the conversation, such as a scheduled or headless run, it puts the plan and price in its output instead, creates only what the task asked for, and never creates a cluster.
 
 See [`docs/configuration.md`](docs/configuration.md) for host overrides, private image pull (registry credentials vs ECR delegation), and large-output handling.
 

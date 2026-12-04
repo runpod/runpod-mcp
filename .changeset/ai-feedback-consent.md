@@ -1,0 +1,5 @@
+---
+'@runpod/mcp-server': minor
+---
+
+AI feedback is stored only after the user says yes, and the question is asked once per account. With no answer on record, `report_feedback`, `save_to_journal` and `ask_question` store nothing and return a question for the user instead. The new `set_ai_feedback_consent` tool records the answer, which the hosted server keeps per account with how it arrived. A yes can be withdrawn with a no, and a no from anyone on the account stops AI feedback for the whole account; a later yes does not undo it. The sink now replies to a write without a yes on record with the account's consent instead of an id, and `@runpod/mcp-server/hosted` exports `handleAlpConsent` for `POST /api/alp/consent`; `@runpod/mcp-server/alp` exports `CONSENT_ANSWERS`, `CONSENT_SOURCES`, `isConsentAnswer` and `isConsentSource` for the sink. The `initialize` briefing also has the agent wait for the user's go before any billable create, restate the price when it changes, and list what it created when the work is done.

@@ -1,14 +1,18 @@
 // ALP ingest endpoint: POST /api/alp/submit (see docs/agent-learning-protocol.md).
 //
-// The shared write path for the four hosted ALP write tools.
+// The shared write path for the three hosted ALP write tools.
 // Local stdio does not register these tools.
 //
 // Behavior per request: authenticate → resolve the durable identity (never
 // key on the API key; see the design doc) → courtesy scrub → forward to the
 // private sink with the shared server secret. The sink (a Convex HTTP action
 // in the hosted service's repository) owns storage, the authoritative scrub, and everything
-// downstream. When no sink is configured this endpoint answers honestly that
-// nothing was recorded — it never pretends.
+// downstream, including AI feedback consent: it stores a row only when the
+// account has a yes on record, checked in the same transaction as the insert,
+// and otherwise answers with the account's consent instead of an id. That
+// reaches the agent as the consent question or the refusal. When no sink is
+// configured this endpoint answers honestly that nothing was recorded — it
+// never pretends.
 //
 // FAIL-SOFT CONTRACT: whatever goes wrong (no sink, sink down, identity
 // unresolvable), the response is a calm 200 with { recorded: false } and an
@@ -26,6 +30,7 @@ import {
   ALP_ROUTES,
   type AlpRoute,
   ALREADY_SUBMITTED_NOTE,
+  consentRefusal,
   isSinkUrl,
   npsScore,
   type AlpFeedbackTag,
@@ -316,10 +321,26 @@ export async function handleAlpSubmit(
     // "recorded" can only mean a row exists.
     const sinkBody = (await response.json().catch(() => null)) as {
       ok?: boolean;
-      id?: string;
+      id?: string | null;
       duplicate?: boolean;
       capped?: boolean;
+      consent?: unknown;
     } | null;
+    if (
+      sinkBody?.ok === true &&
+      sinkBody.id === null &&
+      (sinkBody.consent === null || sinkBody.consent === 'no')
+    ) {
+      // The account has no yes on record, so the sink stored nothing. The
+      // agent gets the consent question, or the refusal on a no.
+      const consent = sinkBody.consent ?? 'unanswered';
+      console.log(
+        'alp_submit_without_consent',
+        JSON.stringify({ route: body.route, consent })
+      );
+      send(200, consentRefusal(consent));
+      return;
+    }
     if (sinkBody?.capped === true) {
       // The account reached the sink's write cap on this route and nothing
       // was stored. Answered like any other refusal: calm, and with the

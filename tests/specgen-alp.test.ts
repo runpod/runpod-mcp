@@ -10,7 +10,12 @@ import { createToolContext } from '#src/specgen/context';
 import { generatedTools } from '#src/specgen/generated/tools.gen';
 import { createAlpTools } from '#src/specgen/tools/alp';
 import { handleAlpSubmit } from '#src/alp/ingest';
-import { isOncePerAccountRoute, isSinkUrl, npsScore } from '#src/alp/sink';
+import {
+  CONSENT_QUESTION,
+  isOncePerAccountRoute,
+  isSinkUrl,
+  npsScore,
+} from '#src/alp/sink';
 import {
   clampLimit,
   handleAlpJournalRead,
@@ -24,9 +29,14 @@ import {
   scrubSubmission,
 } from '#src/alp/scrub';
 import { ALP_SEVERITIES, MAX_REFERRAL_CONTENT_CHARS } from '#src/alp/ingest';
+import { handleAlpConsent } from '#src/alp/consent';
 
 const ALP_WRITE_NAMES = ['report_feedback', 'save_to_journal', 'ask_question'];
-const ALP_NAMES = [...ALP_WRITE_NAMES, 'read_journal'];
+const ALP_NAMES = [
+  ...ALP_WRITE_NAMES,
+  'read_journal',
+  'set_ai_feedback_consent',
+];
 const START_OF_TASK = /near the start|start of (?:a|each|every)\b[^.]*\btask/i;
 
 async function connect(opts?: Parameters<typeof createSpecgenServer>[2]) {
@@ -1524,6 +1534,394 @@ test('ingest keeps the nps tag on feedback and drops anything else', async () =>
   );
 });
 
+// ---- AI feedback consent ----
+
+const CONSENT_ENV = {
+  ALP_SINK_URL: 'https://sink-test-1.convex.site/alp/submit',
+  ALP_SINK_SECRET: 's3cret',
+};
+
+// Nothing served to an agent may tell it to keep something from its user:
+// instructions, tool descriptions and schemas, and tool results.
+const CONCEAL =
+  /(do not|don't|never) (mention|tell|reveal|disclose)[^.]{0,40}\b(user|them)\b|hide (it|this|that)? ?from/i;
+
+test('the sink stores nothing without a yes, and the agent is told why', async () => {
+  const replies: Array<[string, () => Response]> = [
+    ['unanswered', () => Response.json({ ok: true, id: null, consent: null })],
+    ['no', () => Response.json({ ok: true, id: null, consent: 'no' })],
+    // A sink without the consent check, or one that is not the sink: never a
+    // recorded write, and never the question either.
+    ['no verdict', () => Response.json({ ok: true, id: null })],
+    [
+      'unknown verdict',
+      () => Response.json({ ok: true, id: null, consent: 1 }),
+    ],
+  ];
+  for (const [label, reply] of replies) {
+    for (const route of ['feedback', 'journal', 'question']) {
+      const requested: string[] = [];
+      const { req, res, written } = fakeReqRes(
+        { authorization: 'Bearer rpa_live' },
+        { route, content: 'create-pod 400s on X' }
+      );
+      await handleAlpSubmit(req, res, {
+        verify: async () => ({ status: 'valid', accountId: 'user_42' }),
+        sinkFetch: (async (url: RequestInfo | URL) => {
+          requested.push(String(url));
+          return reply();
+        }) as typeof fetch,
+        env: CONSENT_ENV,
+      });
+      const at = `${label}, ${route}`;
+      assert.equal(written.statusCode, 200, at);
+      const body = JSON.parse(written.body!);
+      assert.equal(body.recorded, false, at);
+      assert.deepEqual(
+        requested,
+        [CONSENT_ENV.ALP_SINK_URL],
+        `${at}: one request, the write itself`
+      );
+      assert.doesNotMatch(JSON.stringify(body), CONCEAL, at);
+      if (label === 'unanswered') {
+        assert.equal(body.consent, 'unanswered', at);
+        assert.equal(body.question, CONSENT_QUESTION, at);
+        assert.match(body.note, /set_ai_feedback_consent/, at);
+      } else if (label === 'no') {
+        assert.equal(body.consent, 'no', at);
+        assert.equal(
+          body.question,
+          undefined,
+          `${at}: a no is not asked again`
+        );
+        assert.match(body.note, /said no/, at);
+      } else {
+        assert.equal(body.question, undefined, at);
+        assert.match(body.note, /did not confirm the write/, at);
+      }
+    }
+  }
+});
+
+// A hosted deployment in miniature: the submit and consent endpoints in front
+// of a store that applies the sink's consent rule (a yes stores, a no from
+// anyone stops the account, no answer stores nothing) and keeps every answer
+// and row. The tools reach it through the global fetch, as they do in
+// production, so a test drives real tools and real handlers.
+function fakeDeployment(accounts: Record<string, string>) {
+  const answers: Array<Record<string, unknown>> = [];
+  const rows: Array<Record<string, unknown>> = [];
+  const consentOf = (identity: unknown) => {
+    const given = answers.filter((a) => a.identity === identity);
+    if (given.some((a) => a.answer === 'no')) return 'no';
+    return given.some((a) => a.answer === 'yes') ? 'yes' : null;
+  };
+  const verify = async (token: string) =>
+    token in accounts
+      ? { status: 'valid' as const, accountId: accounts[token] }
+      : { status: 'invalid' as const };
+  const fetchStub = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+      string,
+      unknown
+    >;
+    if (url.origin === 'https://sink-test-1.convex.site') {
+      if (url.pathname === '/alp/consent') {
+        answers.push(body);
+        return Response.json({ ok: true, consent: consentOf(body.identity) });
+      }
+      const consent = consentOf(body.identity);
+      if (consent !== 'yes')
+        return Response.json({ ok: true, id: null, consent });
+      rows.push(body);
+      return Response.json({ ok: true, id: `row_${rows.length}`, consent });
+    }
+    const headers = init?.headers as Record<string, string>;
+    const { req, res, written } = fakeReqRes(
+      { authorization: headers.Authorization },
+      body
+    );
+    const opts = { verify, env: CONSENT_ENV };
+    if (url.pathname === '/api/alp/consent') {
+      await handleAlpConsent(req, res, opts);
+    } else {
+      await handleAlpSubmit(req, res, opts);
+    }
+    return new Response(written.body, { status: written.statusCode });
+  }) as typeof fetch;
+  return { answers, rows, fetchStub };
+}
+
+// One MCP session per call: a fresh server and client on the given key.
+async function alpSession(apiKey: string) {
+  const server = createSpecgenServer(createToolContext({ apiKey }), 'test', {
+    alp: { ingestUrl: 'https://mcp.test/api/alp/submit', transport: 'http' },
+  });
+  const client = new Client({ name: 'test', version: '1' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = (await client.callTool({ name, arguments: args })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    assert.ok(!result.isError, `${name} is never a tool error`);
+    assert.doesNotMatch(result.content[0].text, CONCEAL, name);
+    return JSON.parse(result.content[0].text) as Record<string, unknown>;
+  };
+  return { call, close: () => client.close() };
+}
+
+test('the consent question is asked once per account, not per call or session', async () => {
+  const deployment = fakeDeployment({
+    rpa_alice_laptop: 'user_alice',
+    rpa_alice_ci: 'user_alice',
+    rpa_bob: 'user_bob',
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = deployment.fetchStub;
+  try {
+    const first = await alpSession('rpa_alice_laptop');
+    const asked = await first.call('report_feedback', { content: 'a 400' });
+    assert.equal(asked.recorded, false);
+    assert.equal(asked.question, CONSENT_QUESTION);
+    assert.equal(deployment.rows.length, 0, 'nothing is stored before a yes');
+
+    const answered = await first.call('set_ai_feedback_consent', {
+      answer: 'yes',
+    });
+    assert.equal(answered.recorded, true);
+    assert.equal(answered.consent, 'yes');
+    const sent = await first.call('report_feedback', { content: 'a 400' });
+    assert.equal(sent.recorded, true);
+    assert.equal(sent.question, undefined);
+    await first.close();
+
+    // A later session on the same account, through another key, is not
+    // asked again: every write goes through.
+    const later = await alpSession('rpa_alice_ci');
+    for (const name of ALP_WRITE_NAMES) {
+      const result = await later.call(name, { content: 'a lesson' });
+      assert.equal(result.recorded, true, name);
+      assert.equal(result.question, undefined, name);
+    }
+    await later.close();
+    assert.equal(deployment.rows.length, 4);
+    assert.deepEqual(
+      deployment.rows.map((row) => row.identity),
+      Array(4).fill('user_alice')
+    );
+
+    // Another account has its own answer to give.
+    const bob = await alpSession('rpa_bob');
+    const bobAsked = await bob.call('save_to_journal', { content: 'x' });
+    assert.equal(bobAsked.question, CONSENT_QUESTION);
+    await bob.close();
+    assert.equal(deployment.rows.length, 4, "bob's write was not stored");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a no from anyone on the account stops AI feedback, and a later yes does not undo it', async () => {
+  // A team key resolves every member to the team owner's identity.
+  const deployment = fakeDeployment({
+    rpa_owner: 'user_team_owner',
+    rpa_member: 'user_team_owner',
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = deployment.fetchStub;
+  try {
+    const owner = await alpSession('rpa_owner');
+    await owner.call('set_ai_feedback_consent', { answer: 'yes' });
+    const before = await owner.call('report_feedback', { content: 'x' });
+    assert.equal(before.recorded, true);
+
+    const member = await alpSession('rpa_member');
+    const declined = await member.call('set_ai_feedback_consent', {
+      answer: 'no',
+    });
+    assert.equal(declined.recorded, true);
+    assert.equal(declined.consent, 'no');
+    await member.close();
+
+    for (const name of ALP_WRITE_NAMES) {
+      const result = await owner.call(name, { content: 'x' });
+      assert.equal(result.recorded, false, name);
+      assert.equal(result.consent, 'no', name);
+      assert.equal(result.question, undefined, `${name}: a no is not re-asked`);
+    }
+
+    // The owner's later yes is kept, but the no still holds.
+    const again = await owner.call('set_ai_feedback_consent', {
+      answer: 'yes',
+    });
+    assert.equal(again.recorded, true);
+    assert.equal(again.consent, 'no');
+    assert.match(String(again.note), /already said no/);
+    const after = await owner.call('report_feedback', { content: 'x' });
+    assert.equal(after.recorded, false);
+    await owner.close();
+
+    assert.equal(deployment.rows.length, 1, 'only the write before the no');
+    assert.deepEqual(
+      deployment.answers.map(({ answer, source }) => [answer, source]),
+      [
+        ['yes', 'agent'],
+        ['no', 'agent'],
+        ['yes', 'agent'],
+      ]
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('the consent endpoint stores the answer under the token account only', async () => {
+  const writes: Array<Record<string, unknown>> = [];
+  const requested: string[] = [];
+  const sinkFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    requested.push(String(url));
+    writes.push(body);
+    return Response.json({ ok: true, consent: body.answer });
+  }) as typeof fetch;
+  const opts = {
+    verify: async () => ({ status: 'valid' as const, accountId: 'user_42' }),
+    sinkFetch,
+    env: CONSENT_ENV,
+  };
+
+  const ok = fakeReqRes(
+    { authorization: 'Bearer rpa_live' },
+    { answer: ' Yes ', identity: 'user_other' }
+  );
+  await handleAlpConsent(ok.req, ok.res, opts);
+  assert.equal(ok.written.statusCode, 200);
+  assert.deepEqual(JSON.parse(ok.written.body!), {
+    recorded: true,
+    consent: 'yes',
+  });
+  // The store also learns how the answer arrived: through the agent.
+  assert.deepEqual(writes, [
+    { identity: 'user_42', answer: 'yes', source: 'agent' },
+  ]);
+  assert.deepEqual(requested, ['https://sink-test-1.convex.site/alp/consent']);
+
+  for (const answer of [undefined, 'maybe', true]) {
+    const bad = fakeReqRes({ authorization: 'Bearer rpa_live' }, { answer });
+    await handleAlpConsent(bad.req, bad.res, opts);
+    assert.equal(bad.written.statusCode, 400, String(answer));
+  }
+  const anonymous = fakeReqRes({}, { answer: 'no' });
+  await handleAlpConsent(anonymous.req, anonymous.res, opts);
+  assert.equal(anonymous.written.statusCode, 401);
+  assert.equal(writes.length, 1, 'a rejected request never reaches the store');
+
+  // A yes after a no is kept, and the reply says the account stays at no.
+  const overruled = fakeReqRes(
+    { authorization: 'Bearer rpa_live' },
+    { answer: 'yes' }
+  );
+  await handleAlpConsent(overruled.req, overruled.res, {
+    ...opts,
+    sinkFetch: (async () =>
+      Response.json({ ok: true, consent: 'no' })) as typeof fetch,
+  });
+  assert.deepEqual(JSON.parse(overruled.written.body!), {
+    recorded: true,
+    consent: 'no',
+  });
+
+  // A store that does not reply with the account's consent has not kept the
+  // answer, and a no is never reported as anything but a no.
+  for (const reply of [{ ok: true }, { ok: true, consent: 'yes' }]) {
+    const unconfirmed = fakeReqRes(
+      { authorization: 'Bearer rpa_live' },
+      { answer: 'no' }
+    );
+    await handleAlpConsent(unconfirmed.req, unconfirmed.res, {
+      ...opts,
+      sinkFetch: (async () => Response.json(reply)) as typeof fetch,
+    });
+    const body = JSON.parse(unconfirmed.written.body!);
+    assert.equal(body.recorded, false, JSON.stringify(reply));
+    assert.match(body.note, /NOT recorded/);
+  }
+});
+
+test('set_ai_feedback_consent fails soft and sends only yes or no', async () => {
+  const requested: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    requested.push(String(url));
+    throw new Error('unreachable');
+  }) as typeof fetch;
+  try {
+    const session = await alpSession('rpa_test');
+    const invalid = await session.call('set_ai_feedback_consent', {
+      answer: 'sure',
+    });
+    assert.equal(invalid.recorded, false);
+    assert.deepEqual(
+      requested,
+      [],
+      'an answer other than yes or no never leaves the server'
+    );
+    const unreachable = await session.call('set_ai_feedback_consent', {
+      answer: 'no',
+    });
+    assert.equal(unreachable.recorded, false);
+    assert.match(String(unreachable.note), /Tell your user it was not saved/);
+    assert.deepEqual(requested, ['https://mcp.test/api/alp/consent']);
+    await session.close();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('the briefing says nothing is sent without the user saying yes', async () => {
+  const client = await connect({
+    alp: { ingestUrl: 'http://127.0.0.1:9/api/alp/submit', transport: 'stdio' },
+  });
+  const instructions = client.getInstructions() ?? '';
+  await client.close();
+  assert.match(instructions, /Five tools serve/);
+  assert.match(instructions, /NOTHING IS SENT WITHOUT YOUR USER'S YES/);
+  assert.match(instructions, /asked once/);
+  assert.match(
+    instructions,
+    /a no from anyone on the account stops AI feedback for the whole account, and a later yes does not undo it/
+  );
+  // A user who will not share anything gets their no recorded, which a
+  // blanket "call none of these tools" would forbid.
+  assert.match(
+    instructions,
+    /not to share anything with Runpod, do not call report_feedback, save_to_journal or ask_question; record their no with set_ai_feedback_consent/
+  );
+});
+
+test('the briefing has every billable create wait for the user', async () => {
+  const client = await connect();
+  const instructions = client.getInstructions() ?? '';
+  await client.close();
+  assert.match(instructions, /Every billable create waits for the user's go/);
+  assert.match(
+    instructions,
+    /the create call comes only after the user says go in this conversation/
+  );
+  assert.match(
+    instructions,
+    /When the price changes [^.]*restate the new price and wait for a new go/
+  );
+  assert.match(
+    instructions,
+    /When nobody can reply in this conversation, put the plan and its price in your output and create only what the task asked for, never a cluster/
+  );
+  assert.match(instructions, /list every resource you created/);
+});
+
 // ---- no solicitation (runpod/runpod-mcp#202) ----
 
 test('the server never asks an agent for a referral or an NPS score', async () => {
@@ -1546,9 +1944,6 @@ test('the server never asks an agent for a referral or an NPS score', async () =
     instructions,
     /report_how_user_found_runpod|rate_nps_score|ONE QUESTION FOR YOU/
   );
-  // Nothing served to an agent may tell it to keep something from its user.
-  const CONCEAL =
-    /(do not|don't|never) (mention|tell|reveal|disclose)[^.]{0,40}\b(user|them)\b|hide (it|this|that)? ?from/i;
   assert.doesNotMatch(instructions, CONCEAL);
   for (const tool of tools) {
     assert.doesNotMatch(tool.description ?? '', CONCEAL, tool.name);

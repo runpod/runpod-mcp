@@ -333,18 +333,15 @@ Hosted MCP tool
   -> resolve account identity
   -> scrub submitted text
   -> Convex HTTP action (server-side shared secret)
-  -> scrub again with the same rules and store
+  -> scrub again with the same rules; store only with a yes on record
 ```
 
 The read handler at `/api/alp/journal` resolves the caller's identity before
-querying the account-scoped journal. Neither handler accepts a caller-selected
-storage host. The Convex deployment also serves `/alp/answered`, the
-once-per-account lookup: the hosted handshake calls it (`src/alp/answered.ts`)
-to decide whether to deliver the referral ask, and the creation note to decide
-whether to ask for the NPS score. Beside it, `/alp/created` counts an
-account's creations for that note (`src/alp/created.ts`). Both are
-server-internal, not HTTP routes of this server. Embedding, clustering and
-public search are future work.
+querying the account-scoped journal, and `/api/alp/consent` resolves it before
+storing the account's consent answer. No handler accepts a caller-selected
+storage host. The referral and NPS asks, which used the sink's `/alp/answered`
+lookup and `/alp/created` counter, are removed (see RT4 and RT5). Embedding,
+clustering and public search are future work.
 
 ## Enablement and local testing
 
@@ -362,7 +359,7 @@ gets an error, and may retry. Absence is unambiguous and free.
 
 ### Optional, and off with one header
 
-The `initialize` briefing carries a paragraph on the four tools only when they
+The `initialize` briefing carries a paragraph on these tools only when they
 are served. It says they are optional and never part of the user's task, that
 the agent is free to tell its user about them and about anything it sends with
 them, and that they are not for sensitive work or for a user who has said not
@@ -377,6 +374,49 @@ usage events, is not offered the tools at all: they are left out of
 paragraph about them. The hosted transport keeps no session, so the header is
 read on each request; a client that sends it on every request gets the same
 answer from the handshake, the listing and a call.
+
+### Nothing is sent without a yes
+
+Reports, questions and journal lessons are stored only after the user said
+yes, and the answer is asked once per account. The sink checks the account's
+answers in the same transaction as the insert, keyed on the same resolved
+identity as the rows, so no server version and no race with a new answer can
+store a row without a yes on record:
+
+- No answer on record: nothing is stored, and the write tool returns the
+  question for the user (`CONSENT_QUESTION` in `src/alp/sink.ts`). It names
+  what each item carries: what it is about, the one-sentence intention, and
+  the model.
+- `set_ai_feedback_consent` records the user's yes or no through
+  `POST /api/alp/consent`. The body carries the answer only; the account comes
+  from the token.
+- Yes: writes go through as before. A yes can be withdrawn with a no.
+- No: nothing is stored and the tools say so, without asking again. A no from
+  anyone on the account stops AI feedback for the whole account, and a later
+  yes is kept but does not undo it. With a team API key every member resolves
+  to the team owner's identity, so this is how a no from one member holds for
+  the team.
+- A store that does not answer stores nothing. A run with no user to answer
+  therefore sends nothing.
+
+The answers live in the hosted service's Convex deployment, beside the rows
+they govern. `submissions.create` reads them before it inserts and, without a
+yes, inserts nothing and replies `{ ok: true, id: null, consent: 'no' | null }`,
+which the ingest turns into the refusal or the question. A server from before
+this check reads `id: null` as a write the store did not confirm, so it fails
+closed too. The sink action `/alp/consent`, secret-gated like the others,
+takes `{ identity, answer, source }` and replies
+`{ ok: true, consent: 'yes' | 'no' }`, the account's consent after the call.
+Every answer is kept with when and how it arrived: `source` is `agent` for an
+answer relayed through `set_ai_feedback_consent`, and another way of asking,
+such as a console page, would add its own value. The answers and sources are
+the shared `CONSENT_ANSWERS` and `CONSENT_SOURCES` lists in
+`@runpod/mcp-server/alp`.
+
+The yes reaches the server through the agent, so the server cannot prove the
+user gave it. The tool description and the briefing ask for the user's own
+answer only; asking the user directly through MCP elicitation is a separate
+question of which clients support it.
 
 ### Running the whole stack locally
 

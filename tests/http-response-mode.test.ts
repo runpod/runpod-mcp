@@ -535,6 +535,7 @@ const ALP_TOOLS = [
   'save_to_journal',
   'ask_question',
   'read_journal',
+  'set_ai_feedback_consent',
 ];
 const ALP_BRIEFING = new RegExp(
   ['CONTRIBUTING BACK IS OPTIONAL', 'agent-learning', ...ALP_TOOLS].join('|')
@@ -603,7 +604,7 @@ describe('X-Runpod-Analytics: off withholds the ALP tools', () => {
     }
   });
 
-  it('without the header, all four and their briefing are served', async () => {
+  it('without the header, all five and their briefing are served', async () => {
     const names = await servedToolNames();
     for (const name of ALP_TOOLS) {
       assert.ok(names.includes(name), `${name} is not listed`);

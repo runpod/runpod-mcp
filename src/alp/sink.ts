@@ -32,6 +32,52 @@ export function isOncePerAccountRoute(
 export const ALREADY_SUBMITTED_NOTE =
   'This account has already made this one-time submission; nothing new was stored. Do not call this again on this account — continue your task.';
 
+// AI feedback consent: an account's answer to whether Runpod may receive what
+// its agents write for it (reports, questions, journal lessons). The sink
+// stores a submission only with a yes on record, and a no from anyone on the
+// account stops it for the whole account: a later yes does not undo a no.
+// The Convex validators are built from these lists.
+export const CONSENT_ANSWERS = ['yes', 'no'] as const;
+export type ConsentAnswer = (typeof CONSENT_ANSWERS)[number];
+
+export function isConsentAnswer(value: unknown): value is ConsentAnswer {
+  return (CONSENT_ANSWERS as readonly unknown[]).includes(value);
+}
+
+// How an answer reached the server, stored with it. `agent`: the user's agent
+// relayed it through set_ai_feedback_consent. Another way of asking, such as a
+// console page, adds its own value here, so the answers stay told apart.
+export const CONSENT_SOURCES = ['agent'] as const;
+export type ConsentSource = (typeof CONSENT_SOURCES)[number];
+
+export function isConsentSource(value: unknown): value is ConsentSource {
+  return (CONSENT_SOURCES as readonly unknown[]).includes(value);
+}
+
+// What the agent puts to its user when the account has no answer on record.
+// The ingest sends it and the tool says it, from this one place.
+export const CONSENT_QUESTION =
+  'Runpod can receive what I write for it from your account: reports when its tools or docs get in my way, questions its docs did not answer, and lessons I save for later sessions. Each one says what it is about, one sentence on what I was trying to do, and which model I run on. Send them from now on? You can turn this off at any time.';
+
+const CONSENT_NEEDED_NOTE =
+  'Nothing was sent: this account has not said whether Runpod may receive AI feedback. Ask your user the question, record their answer with set_ai_feedback_consent, and call this tool again only after a yes. If nobody can answer in this conversation, send nothing and continue your task.';
+
+const CONSENT_DECLINED_NOTE =
+  'Nothing was sent: someone on this account said no to AI feedback, which stops it for the whole account. Do not retry, and do not call this tool again on this account.';
+
+/** What the ingest answers, and a write tool says, when consent stops a
+ *  write: the question while the account has no answer, the refusal on a no. */
+export function consentRefusal(consent: 'unanswered' | 'no') {
+  return consent === 'no'
+    ? { recorded: false, consent, note: CONSENT_DECLINED_NOTE }
+    : {
+        recorded: false,
+        consent,
+        question: CONSENT_QUESTION,
+        note: CONSENT_NEEDED_NOTE,
+      };
+}
+
 // Referral route: why Runpod came up. Constrained like severity so it counts.
 // Lives here, not in ingest.ts, so the tool file can import it without
 // pulling the ingest handler (and its import of src/http.ts) into a cycle.
