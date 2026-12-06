@@ -20,6 +20,27 @@ ALP (Agent Learning Protocol) tools — `report_feedback` / `save_to_journal` / 
 
 To develop against a non-production API, pair the runtime override with the matching spec: pull it in runpod/js-sdk (`SPEC_URL=... pnpm spec:pull`), then run `RUNPOD_SPEC_PATH=<that file> pnpm generate` here (see `specgen/README.md`).
 
+## Bounded tool surface
+
+A client hands the model a fixed number of tools and drops the rest without saying which. VS Code is the strict one: one model gets 128 tools for the whole session, its own built-in tools and every connected server included. This server serves about 140, so a VS Code session lost a third of it in an order nobody chose — the tail of the list, not the tools the task needed. `RUNPOD_MCP_TOOL_BUDGET` bounds `tools/list` instead, and the server applies a bound by itself for the one client whose cap is known.
+
+| Setting | Listed |
+| --- | --- |
+| unset, default client | every tool |
+| unset, client name is VS Code or Copilot | 48: the 46 tools a Runpod task needs first, plus the two bridge tools |
+| `RUNPOD_MCP_TOOL_BUDGET=32` | 32, the same way, for any client |
+| `RUNPOD_MCP_TOOL_BUDGET=off` | every tool, whatever the client |
+
+A bound keeps the tools a task reaches for first, in this order: the guides that route a task (`list-guides`, `read-guide`), `describe-tool`, the compute catalog and live capacity, Pods, endpoints, jobs and workers, templates, the Hub, network volumes, then balance, billing and account, then `lookup-concept`. The order is `CORE_TOOL_NAMES` in `src/specgen/tool-budget.ts`; a name the served profile does not have is skipped. Everything after it leaves `tools/list` and is served by two bridge tools instead:
+
+- `find-tools` searches the whole surface by name, title and description words.
+- `describe-tool` returns a match's full argument schema, as it does for any tool.
+- `call-tool` runs a tool by name with those arguments.
+
+Nothing becomes unreachable: an unlisted tool still answers `tools/call` by name, and `describe-tool` still serves its schema, so a bound changes what the handshake carries, never what the server can do. A call through `call-tool` is validated against the named tool's own schema and its result is returned unchanged. The initialize briefing says the same, so an agent knows an operation missing from its list is not missing from the server.
+
+The directory profile (`/directory`) is never bounded: it lists every tool with its full schema, which is what directories require, and it never serves the bridge tools. A value that is not a count is logged as `tool_budget_invalid` and leaves the surface unbounded, because a typo must not hide tools. Set the variable in the `env` of the server's entry in your MCP client's configuration; the README shows the entry for a local install.
+
 ## Hiding a concept rule
 
 `lookup-concept` and `search-concepts` serve the concept rules of the `@runpod/plugin-knowledge` version that `package.json` pins exactly. Each release checks that this version was published with npm provenance built in `runpod/runpod-plugins-official` (`pnpm knowledge:provenance`). A rule is withdrawn by deleting it in a patch release of that package, which reaches users with the next `@runpod/mcp-server` release. Until then the hosted server can hide it: set `KNOWLEDGE_HIDDEN_RULES` to the rule ids, comma-separated, as the `id` field of `search-concepts` shows them. The server reads the variable once at startup and leaves those rules out of `search-concepts` and `lookup-concept`, including every place a rule id is cited: a rule's `see`, a step's `rules`, a doc's `rules` and `linked_rules`. An id the pinned bundle does not hold is logged at startup as `knowledge_hidden_rule_unknown`: a typo, or a rule that a later release already deleted. Set it on the hosted server only; local installs get the withdrawal from the release. A disputed rule is not hidden: it is served with `conflict: true`.

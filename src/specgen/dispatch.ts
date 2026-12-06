@@ -39,6 +39,11 @@ export interface ToolResult {
    *  before any step with an effect, so the recovery hint does not call it a
    *  possibly-applied write. Never sent to MCP clients. */
   beforeEffect?: true;
+  /** Internal: a successful payload that is a text body (a Markdown README),
+   *  sent as written instead of JSON-encoded. It rides on the result because
+   *  a relayed call (call-tool) hides the tool that produced it from the
+   *  transport. Never sent to MCP clients. */
+  textResponse?: true;
 }
 
 // Argument-shape gate, shared by every tool on the server. Two checks, both

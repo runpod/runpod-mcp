@@ -140,6 +140,11 @@ generation cannot reach:
 | non-JSON transport (SSE)           | stream-pod-logs, stream-worker-logs     |
 | raw output too big for a model     | list-templates, list-endpoints (trimmed)|
 
+`tools/list` is a view over both sets, not a dump. A host that caps how many
+tools one model can hold gets the tools a task needs first plus two bridge
+tools, and everything else stays callable through `call-tool`
+(`src/specgen/tool-budget.ts`; see `docs/configuration.md`).
+
 ---
 
 ## Level 4: how updates and safety checks work

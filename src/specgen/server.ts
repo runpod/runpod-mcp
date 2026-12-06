@@ -51,6 +51,8 @@ import {
 } from './tools/knowledge.js';
 import { runTool } from './tools/util.js';
 import { createDescribeTool, similarNames } from './tools/describe.js';
+import { createCallToolTool, createFindToolsTool } from './tools/bridge.js';
+import { listedSurface, resolveToolBudget } from './tool-budget.js';
 import { STATUS_WAIT_MAX_MS } from './tools/jobs.js';
 import { SERVER_NAME } from '../server.js';
 import {
@@ -120,6 +122,8 @@ THE OFFICIAL RUNPOD PLUGIN. Runpod ships an agent plugin that also covers the la
 
 LISTS. Every list returns one page per call: follow pagination.nextCursor, passed exactly as returned, while pagination.hasNextPage is true before concluding something is absent. Cursors do not expire, and a walk ends as long as the API's cursors move forward. It is best effort, not a snapshot: when a page says listChanged, rows may repeat or be missing; for an exact read, narrow the list with filters rather than starting over. get-capacity and list-hub-repos are ranked by live values, so rows can repeat or be missed between their pages.
 
+TOOL BUDGET. A host may cap how many tools one model can hold, and it may have listed fewer tools than this server serves: the ones a Runpod task needs first are listed. Nothing is missing from the server — find-tools searches the whole surface by words, describe-tool returns a match's full argument schema, and call-tool runs it with those arguments. Look a tool up before reporting a capability as unavailable.
+
 REST V2 REFERENCE. For operations or fields these tools do not expose, use the machine-readable OpenAPI spec at https://api.runpod.io/v2/openapi.json or the API reference at https://docs.runpod.io/api-reference-v2/overview. Prefer the MCP tools for reads because their results redact secret environment values. If HTTP access is available and RUNPOD_API_KEY is already set in the environment, direct GET requests to https://api.runpod.io (spec paths include /v2/) can answer uncovered read-only questions, but do not fetch responses that may contain secret environment values; never display environment values from a direct response. Never read a client's credential store, print or log the key, or ask the user to paste it into the conversation. If no key is available, give the user the relevant API reference so they can use it in their own environment. Do not send non-GET requests through this fallback; use the MCP tools for mutations.
 
 The tool schemas are generated from that OpenAPI contract. Some tools list only their call shape (their listing says so): describe-tool returns the full argument schema — call it before the first use of such a tool. This surface ships often, and the tool list you hold is a snapshot from when you connected: if a call is rejected for the SHAPE of its arguments rather than their values, treat your schema as possibly stale, refresh the tool list (in Claude Code, /mcp) and call again with what the server now advertises. Retrying variants of a rejected shape cannot succeed. These instructions are a snapshot from the same moment. If they seem out of date (they name a tool, guide or skill this server does not serve, or a guide you just read contradicts them), reconnect the server, or ask the user to (in Claude Code, /mcp): reconnecting re-runs initialize and delivers the current instructions with the current tool list. Guides are not a snapshot: read-guide always returns the version this server serves now.`;
@@ -164,6 +168,10 @@ export interface SpecgenServerOptions {
   /** Backs search-docs (src/specgen/tools/search.ts). When absent, the tool
    *  is not listed. */
   search?: SearchFn;
+  /** Cap for tools/list (src/specgen/tool-budget.ts). Undefined reads
+   *  RUNPOD_MCP_TOOL_BUDGET and then the client's known cap; `null` serves the
+   *  full surface whatever the client is. */
+  toolBudget?: number | null;
   /** Which tool surface to serve (src/specgen/profile.ts). `directory` lists
    *  directoryDescription text and full schemas, leaves out the guide tools,
    *  describe-tool, the ALP tools and the guide resources, briefs with
@@ -190,15 +198,31 @@ export function createSpecgenServer(
   const servedGeneratedTools = directory
     ? generatedTools.filter((tool) => directoryIncludes(tool.name))
     : generatedTools;
+  // The bridge tools carry whatever tools/list leaves out (src/specgen/
+  // tool-budget.ts). They are part of the served set even when unlisted: the
+  // surface depends on the client that connects, and a tool that is only
+  // sometimes listed must always be dispatchable.
+  const bridgeTools: CuratedTool[] = directory
+    ? []
+    : [
+        createFindToolsTool(() => [
+          ...servedCuratedTools,
+          ...servedGeneratedTools,
+        ]),
+        createCallToolTool(
+          async (name, args) => (await callToolByName(name, args)).result
+        ),
+      ];
   // The served curated set: the static surface, the config-gated search-docs
-  // and ALP write tools, and describe-tool over all of it. Everything
-  // downstream (list, routing) reads this, so a disabled tool is truly absent,
-  // not present-and-failing.
+  // and ALP write tools, the bridge tools, and describe-tool over all of it.
+  // Everything downstream (list, routing) reads this, so a disabled tool is
+  // truly absent, not present-and-failing.
   const servedCuratedTools: CuratedTool[] = [
     ...curatedTools,
     ...(opts.search ? [createSearchDocsTool(opts.search)] : []),
     ...(alp ? createAlpTools(alp) : []),
     ...(directory ? podTransitionTools : []),
+    ...bridgeTools,
     createDescribeTool(() => [...servedCuratedTools, ...servedGeneratedTools]),
   ].filter((tool) => !directory || directoryIncludes(tool.name));
   // The directory profile lists full schemas, so nothing there is call-shape only.
@@ -245,10 +269,22 @@ export function createSpecgenServer(
   // here would make delete-pod indistinguishable from list-pods. Generated
   // tools derive theirs from the HTTP method; curated ones declare theirs.
   // A tool flagged schemaOnDemand is listed with its call shape only.
+  // A host that caps how many tools one model can hold gets a bounded list
+  // (src/specgen/tool-budget.ts), decided per connection because it depends on
+  // the client that connected, not on this server's configuration. The bridge
+  // tools are listed there instead of here; every other tool keeps its place.
+  const bridgeNames = new Set(bridgeTools.map((tool) => tool.name));
+  const surfaceTools = [...servedCuratedTools, ...servedGeneratedTools].filter(
+    (tool) => !bridgeNames.has(tool.name)
+  );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...servedCuratedTools, ...servedGeneratedTools].map((tool) =>
-      listTool(tool, profile)
-    ),
+    tools: listedSurface(
+      surfaceTools,
+      directory
+        ? undefined
+        : resolveToolBudget(opts.toolBudget, server.getClientVersion()?.name),
+      bridgeTools
+    ).map((tool) => listTool(tool, profile)),
   }));
 
   // The guides are playbooks for the model, so the directory profile serves
@@ -331,85 +367,10 @@ export function createSpecgenServer(
     }
 
     const startedAt = Date.now();
-    const curated = servedCuratedTools.find(
-      (tool) => tool.name === request.params.name
+    const { result, curated, generated } = await callToolByName(
+      request.params.name,
+      args
     );
-    const generated = servedGeneratedTools.find(
-      (tool) => tool.name === request.params.name
-    );
-    // A strict-schema client's null for an omitted optional argument is
-    // dropped here for curated tools (see withoutNullOptionals); generated
-    // tools handle it per parameter inside dispatch.
-    const curatedArgs = curated
-      ? withoutNullOptionals(curated.inputSchema, args)
-      : args;
-    // runTool here as well as inside the curated handlers: it maps an HttpError
-    // raised outside a handler body — a missing API key when the SDK client is
-    // first built (src/specgen/context.ts) — onto a 401 tool result instead of a
-    // protocol-level crash.
-    // Curated tools get the same argument-shape gate as generated ones, from
-    // their own inputSchema. Before this they read only the keys they knew,
-    // so a misnamed argument produced a confident wrong answer (see
-    // validateArguments). Generated tools run the gate inside dispatch.
-    // The directory profile does not list inputs it must not collect
-    // (DIRECTORY_TOOLS omitInputs), so it does not accept them either.
-    const omitted = directory
-      ? omittedInputsIn(directoryOmittedInputs(request.params.name), args)
-      : [];
-    const rejected: ToolResult | null = omitted.length
-      ? {
-          ok: false,
-          status: 400,
-          payload: {
-            error: `Not accepted on this server: ${omitted.join(', ')}.`,
-          },
-        }
-      : curated && !curated.lenientArguments
-        ? validateArguments(
-            curated.inputSchema as { required?: unknown; properties?: unknown },
-            curatedArgs
-          )
-        : generated
-          ? validateArguments(generated.inputSchema, args)
-          : null;
-    // Full-schema check, once the top-level gate has passed (see validate.ts):
-    // shadow mode only logs, enforce mode rejects before any request is built,
-    // so a shape error is no longer hidden behind an auth failure.
-    // Generated tools are checked on the arguments as dispatch will send
-    // them (argsAsSent); a body string that is not valid JSON skips the check
-    // and gets dispatch's own error.
-    let schemaRejected: ToolResult | null = null;
-    if (!rejected && schemaMode !== 'off') {
-      const sent = generated ? argsAsSent(generated, args) : null;
-      const violations = curated
-        ? curated.lenientArguments
-          ? []
-          : schemaViolations(curated.inputSchema, curatedArgs)
-        : generated && sent
-          ? schemaViolations(
-              generated.inputSchema,
-              sent,
-              omittedEmptyQueryArg(generated)
-            )
-          : [];
-      if (violations.length) {
-        logSchemaViolations(request.params.name, schemaMode, violations);
-        if (schemaMode === 'enforce')
-          schemaRejected = {
-            ok: false,
-            status: 400,
-            payload: invalidArgumentsPayload(violations),
-          };
-      }
-    }
-    const result =
-      rejected ??
-      schemaRejected ??
-      (await runTool(() =>
-        curated
-          ? curated.handler(ctx, curatedArgs)
-          : dispatchTool(generated, request.params.name, args)
-      ));
     logToolCall({
       tool: request.params.name,
       caller,
@@ -461,7 +422,9 @@ export function createSpecgenServer(
           // A text success body (a Markdown README) goes out as written;
           // JSON-encoding it would hand the agent one escaped string.
           text:
-            result.ok && generated?.textResponse && typeof payload === 'string'
+            result.ok &&
+            result.textResponse === true &&
+            typeof payload === 'string'
               ? payload
               : serializeResult(payload),
         },
@@ -469,6 +432,104 @@ export function createSpecgenServer(
       isError: !result.ok,
     };
   });
+
+  // The one path every tool call takes, whether tools/call named the tool or
+  // call-tool relayed it (src/specgen/tools/bridge.ts). Rate limiting, logging
+  // and the response envelope stay with the transport-facing handler: a
+  // relayed call is one rate-limited, logged request.
+  async function callToolByName(
+    name: string,
+    args: Record<string, unknown>
+  ): Promise<{
+    result: ToolResult;
+    curated?: CuratedTool;
+    generated?: GeneratedTool;
+  }> {
+    const curated = servedCuratedTools.find((tool) => tool.name === name);
+    const generated = servedGeneratedTools.find((tool) => tool.name === name);
+    // A strict-schema client's null for an omitted optional argument is
+    // dropped here for curated tools (see withoutNullOptionals); generated
+    // tools handle it per parameter inside dispatch.
+    const curatedArgs = curated
+      ? withoutNullOptionals(curated.inputSchema, args)
+      : args;
+    // The directory profile does not list inputs it must not collect
+    // (DIRECTORY_TOOLS omitInputs), so it does not accept them either.
+    const omitted = directory
+      ? omittedInputsIn(directoryOmittedInputs(name), args)
+      : [];
+    // Curated tools get the same argument-shape gate as generated ones, from
+    // their own inputSchema. Before this they read only the keys they knew,
+    // so a misnamed argument produced a confident wrong answer (see
+    // validateArguments). Generated tools run the gate inside dispatch.
+    const rejected: ToolResult | null = omitted.length
+      ? {
+          ok: false,
+          status: 400,
+          payload: {
+            error: `Not accepted on this server: ${omitted.join(', ')}.`,
+          },
+        }
+      : curated && !curated.lenientArguments
+        ? validateArguments(
+            curated.inputSchema as { required?: unknown; properties?: unknown },
+            curatedArgs
+          )
+        : generated
+          ? validateArguments(generated.inputSchema, args)
+          : null;
+    // Full-schema check, once the top-level gate has passed (see validate.ts):
+    // shadow mode only logs, enforce mode rejects before any request is built,
+    // so a shape error is no longer hidden behind an auth failure.
+    // Generated tools are checked on the arguments as dispatch will send
+    // them (argsAsSent); a body string that is not valid JSON skips the check
+    // and gets dispatch's own error.
+    let schemaRejected: ToolResult | null = null;
+    if (!rejected && schemaMode !== 'off') {
+      const sent = generated ? argsAsSent(generated, args) : null;
+      const violations = curated
+        ? curated.lenientArguments
+          ? []
+          : schemaViolations(curated.inputSchema, curatedArgs)
+        : generated && sent
+          ? schemaViolations(
+              generated.inputSchema,
+              sent,
+              omittedEmptyQueryArg(generated)
+            )
+          : [];
+      if (violations.length) {
+        logSchemaViolations(name, schemaMode, violations);
+        if (schemaMode === 'enforce')
+          schemaRejected = {
+            ok: false,
+            status: 400,
+            payload: invalidArgumentsPayload(violations),
+          };
+      }
+    }
+    // runTool here as well as inside the curated handlers: it maps an HttpError
+    // raised outside a handler body — a missing API key when the SDK client is
+    // first built (src/specgen/context.ts) — onto a 401 tool result instead of a
+    // protocol-level crash.
+    const result =
+      rejected ??
+      schemaRejected ??
+      (await runTool(() =>
+        curated
+          ? curated.handler(ctx, curatedArgs)
+          : dispatchTool(generated, name, args)
+      ));
+    return {
+      // A relayed README has to reach the client as written, and the transport
+      // only sees the outer tool's name.
+      result: generated?.textResponse
+        ? { ...result, textResponse: true }
+        : result,
+      curated,
+      generated,
+    };
+  }
 
   async function dispatchTool(
     tool: GeneratedTool | undefined,

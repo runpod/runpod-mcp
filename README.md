@@ -148,6 +148,29 @@ Use `-s project` for a project-local server. Verify with `claude mcp list`; in a
 
 Claude Desktop's config lives at `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows); restart the app after saving. For a broader list of clients, see the [MCP clients directory](https://modelcontextprotocol.io/clients).
 
+### Hosts that cap the tool count
+
+A client hands the model a fixed number of tools and drops the rest without saying which. VS Code is the strict one: one model gets 128 tools for the whole session, its built-in tools and every connected server included, so about 140 Runpod tools lose a third of their slots. The server bounds `tools/list` for such a client by itself: 48 tools are listed — the ones a Runpod task needs first — and everything else is reached through `find-tools` (search the surface), `describe-tool` (its schema) and `call-tool` (run it). Nothing becomes uncallable.
+
+The other clients are unaffected. Set `RUNPOD_MCP_TOOL_BUDGET` to choose the number for any client, or to `off` to list every tool even in VS Code:
+
+```json
+{
+  "mcpServers": {
+    "runpod": {
+      "command": "npx",
+      "args": ["-y", "@runpod/mcp-server@latest"],
+      "env": {
+        "RUNPOD_API_KEY": "YOUR_API_KEY",
+        "RUNPOD_MCP_TOOL_BUDGET": "32"
+      }
+    }
+  }
+}
+```
+
+See [Bounded tool surface](docs/configuration.md#bounded-tool-surface) for what stays listed and how a hidden tool is called.
+
 ## Usage examples
 
 Ask your MCP client in natural language:
