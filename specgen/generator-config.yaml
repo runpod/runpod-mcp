@@ -148,17 +148,23 @@ descriptions:
     and the exit code back. No SSH key, public IP or exposed port is needed.
     command is an argv array run without a shell: pass ["sh", "-c", "..."] for
     pipes, redirects, globs or &&. One call waits at most timeoutSeconds (1-25,
-    default 20). timedOut true means the call stopped waiting, NOT that the
-    command stopped: it keeps running in the container. For anything longer
-    (model downloads, pip installs, builds), start it in the background and
-    log to a file, e.g. ["sh", "-c", "nohup wget -c -O /workspace/m.safetensors
-    URL > /tmp/dl.log 2>&1 &"], then check progress with later calls (ls -la,
-    du -h, tail /tmp/dl.log). stdout and stderr are each capped at 1 MiB
-    (truncated true). Right after a create, the Pod can answer 404 "Pod not
-    found" for about 10 seconds even with the right id, then 409 while its
-    container starts: retry in about 10 seconds, a few times at most. A Pod
-    that is not running answers 409. A host not yet updated for exec answers
-    503. Reaches only Pods owned by the API key's own
+    default 20). A command still running then is stopped and the result says
+    timedOut (processes it started can keep running, and on a Pod with a
+    sandboxed runtime so does the command): never count on a command
+    outliving its call. The stop can also fail, and timedOut does not say so:
+    before repeating a command that is not safe to run twice, check that it is
+    no longer running, e.g. with ps in a later call. For anything longer
+    (model downloads, pip installs, builds), start it detached and log to a
+    file, e.g. ["sh", "-c",
+    "nohup wget -c -O /workspace/m.safetensors URL > /tmp/dl.log 2>&1 &"] or
+    tmux new-session -d where the image has tmux, then check progress with
+    later calls (ls -la, du -h, tail /tmp/dl.log). stdout and stderr are each
+    capped at 1 MiB (truncated true). Right after a create, the Pod can answer
+    404 "Pod not found" for about 10 seconds even with the right id, then 409
+    "Pod container is starting" while its container starts, even once get-pod
+    says RUNNING: retry in about 10 seconds, a few times at most. A Pod that
+    is not running answers 409 "Pod is not running". A host not yet updated
+    for exec answers 503. Reaches only Pods owned by the API key's own
     account. Commands can change or delete data in the Pod: run write
     commands only for what the user asked.
   listServerlessBilling: >-
@@ -259,9 +265,18 @@ directoryDescriptions:
     Run one command inside a running Pod's container and return stdout, stderr
     and the exit code. The command is an argv array run without a shell. One
     call waits at most timeoutSeconds (1-25, default 20); a command still
-    running then keeps running in the container, and the result says
-    timedOut. stdout and stderr are each capped at 1 MiB. A Pod that is not
-    running answers 409, and a host not yet updated for exec answers 503.
+    running then is stopped (processes it started, and on a Pod with a
+    sandboxed runtime the command itself, can keep running), and the result
+    says timedOut. The stop can also fail, and timedOut does not say so: the
+    command can still be running when the next call starts, and repeating it
+    then runs two copies at once; ps in a later call shows whether it is still
+    running. A process the command starts in
+    the background, with nohup or in a detached tmux session, keeps running
+    after the call returns. stdout and stderr are each capped at 1 MiB. A Pod
+    whose container is still starting, which can last past the Pod reporting
+    RUNNING, answers 409 "Pod container is starting, retry shortly". A Pod
+    that is not running also answers 409, and a host not yet updated for exec
+    answers 503.
     Reaches only Pods owned by the caller's own account. The command can
     change or delete data in the Pod.
   createCluster: >-

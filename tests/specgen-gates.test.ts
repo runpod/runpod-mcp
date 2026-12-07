@@ -387,8 +387,9 @@ test('generation freshness check rejects stale schemas and config without writin
 // 28,036 to 30,006 tokens (+1,970); the budget keeps its 239 tokens of headroom.
 // SDK 2.0 adds six external-volume tools and extends schemas for volume
 // mounts. With large credential bodies on demand, the generated surface
-// grows from 30,006 to 31,170 tokens. Keep the same 239 tokens of headroom.
-const GENERATED_SURFACE_TOKEN_BUDGET = 31_409;
+// grows from 30,006 to 31,170 tokens. The exec-pod timeout guidance adds
+// another 101 tokens. Keep the same 239 tokens of headroom.
+const GENERATED_SURFACE_TOKEN_BUDGET = 31_510;
 const CURATED_SURFACE_TOKEN_BUDGET = 7_175;
 // No one argument description may crowd the surface. The cap was 400 B; the
 // longest description on 2026-11-20 is 94 tokens (377 B, templateId on
