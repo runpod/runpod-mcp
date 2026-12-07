@@ -130,6 +130,9 @@ The tool schemas are generated from that OpenAPI contract. Some tools list only 
 // the official REST v2 reference for operations outside this tool list.
 export const DIRECTORY_INSTRUCTIONS = `These tools manage a Runpod account: the compute catalog (GPU and CPU types, data centers, live stock and pricing), Pods, Serverless endpoints and their jobs, Instant Clusters, templates, network and global volumes, billing history, Public Endpoints, and the Runpod Hub. For operations outside this tool list, the Runpod REST API v2 is described by its OpenAPI spec at https://api.runpod.io/v2/openapi.json and its reference at https://docs.runpod.io/api-reference-v2/overview.`;
 
+const TOOLSET_INSTRUCTIONS =
+  'This Runpod MCP connection serves the selected tool groups. Use tools/list to see available operations. Use describe-tool for the full schema of a listed tool. Read the current state before changing a resource. State the price before creating a billable resource. Change only resources the user named or that you created for this task. Make a destructive change only when the user requests it.';
+
 // Appended to the initialize briefing only when the ALP tools are enabled.
 const ALP_INSTRUCTIONS = `
 
@@ -189,11 +192,9 @@ export function createSpecgenServer(
   const includesTool = (name: string): boolean =>
     directory ? directoryIncludes(name) : (selectedTools?.has(name) ?? true);
   const schemaMode = schemaValidationMode();
-  // The ALP tools collect conversation-derived data, which the directory
-  // profile never offers, whatever the caller passed.
+  // Feedback tools belong to the full catalog. Directory and tool-group
+  // connections serve only the operations in their respective lists.
   const alp = directory || selectedTools ? undefined : opts.alp;
-  // The directory profile is opt-in: a tool is served there only when
-  // DIRECTORY_TOOLS includes it.
   const servedGeneratedTools = generatedTools.filter((tool) =>
     includesTool(tool.name)
   );
@@ -223,10 +224,8 @@ export function createSpecgenServer(
       instructions: directory
         ? DIRECTORY_INSTRUCTIONS
         : selectedTools
-          ? 'This Runpod MCP connection serves the selected tool groups. Use tools/list to see available operations. Use describe-tool for the full schema of a listed tool. Read the current state before changing a resource. Make a billable or destructive change only when the user requests it.'
-          : alp
-            ? SERVER_INSTRUCTIONS + ALP_INSTRUCTIONS
-            : SERVER_INSTRUCTIONS,
+          ? TOOLSET_INSTRUCTIONS
+          : SERVER_INSTRUCTIONS + (alp ? ALP_INSTRUCTIONS : ''),
     }
   );
 
@@ -260,8 +259,8 @@ export function createSpecgenServer(
     ),
   }));
 
-  // The guides are playbooks for the model, so the directory profile serves
-  // none of them (see DIRECTORY_TOOLS).
+  // The guide resources cover the full catalog. Directory and tool-group
+  // connections omit them.
   const servedGuides = directory || selectedTools ? [] : guideResources;
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({

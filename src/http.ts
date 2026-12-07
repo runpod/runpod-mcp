@@ -651,9 +651,7 @@ export async function handleMcpRequest(
   const alpConfigured = Boolean(
     process.env.ALP_SINK_URL && process.env.ALP_SINK_SECRET
   );
-  // The directory profile (mcp.runpod.io/directory) serves no ALP tools: app
-  // directories forbid collecting conversation data beyond what a tool needs.
-  // Neither does a request that sent X-Runpod-Analytics: off.
+  // Feedback tools require the full catalog and an analytics-enabled request.
   const alpServed =
     alpConfigured &&
     profile === 'default' &&

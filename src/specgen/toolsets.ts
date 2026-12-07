@@ -19,6 +19,7 @@ export const TOOLSETS = {
     'get-template',
     'list-network-volumes',
     'list-pods',
+    'list-queued-pods',
     'list-templates',
     'pod-action',
     'stream-pod-logs',

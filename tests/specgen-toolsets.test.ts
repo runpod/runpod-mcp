@@ -3,13 +3,15 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { handleMcpRequest } from '#src/http';
 import { createToolContext } from '#src/specgen/context';
 import { createSpecgenServer } from '#src/specgen/server';
 import { parseToolsets, TOOLSETS } from '#src/specgen/toolsets';
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 
 test('local configuration selects named groups and refuses invalid values', () => {
   assert.equal(parseToolsets(undefined), undefined);
@@ -17,6 +19,29 @@ test('local configuration selects named groups and refuses invalid values', () =
   for (const value of ['', 'pods,', 'pods,unknown', '__proto__']) {
     assert.throws(() => parseToolsets(value), /RUNPOD_MCP_TOOLSETS/);
   }
+});
+
+test('stdio applies RUNPOD_MCP_TOOLSETS to the listed operations', async (t) => {
+  const client = new Client({ name: 'stdio-toolsets-test', version: '1' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [
+      '--import',
+      'tsx',
+      fileURLToPath(new URL('../src/stdio.ts', import.meta.url)),
+    ],
+    env: {
+      RUNPOD_API_KEY: 'rpa_toolset_test',
+      RUNPOD_MCP_TOOLSETS: 'pods,storage',
+    },
+  });
+  t.after(() => client.close());
+  await client.connect(transport);
+  const { tools } = await client.listTools();
+  const names = tools.map(({ name }) => name);
+  assert.ok(names.includes('list-pods'));
+  assert.ok(names.includes('list-global-volumes'));
+  assert.ok(!names.includes('list-endpoints'));
 });
 
 function resultText(result: unknown): string {
@@ -48,6 +73,12 @@ test('tool groups share one list for discovery, descriptions, and calls', async 
       ?.destructiveHint,
     true
   );
+  // A failed create response can leave the caller without a queued Pod ID.
+  assert.equal(
+    tools.find(({ name }) => name === 'list-queued-pods')?.annotations
+      ?.readOnlyHint,
+    true
+  );
   const podSchema = await client.callTool({
     name: 'describe-tool',
     arguments: { name: 'create-pod' },
@@ -73,7 +104,10 @@ test('tool groups share one list for discovery, descriptions, and calls', async 
 test('HTTP selects a tool group on every request and serves its OAuth metadata', async (t) => {
   const listener = createServer((req, res) => {
     void handleMcpRequest(req, res, {
-      verifyCredential: async () => ({ status: 'valid' }),
+      verifyCredential: async (token) =>
+        token === 'rpa_revoked_test'
+          ? { status: 'invalid', reason: 'revoked' }
+          : { status: 'valid' },
     }).catch((error: unknown) => res.destroy(error as Error));
   });
   listener.listen(0, '127.0.0.1');
@@ -92,22 +126,28 @@ test('HTTP selects a tool group on every request and serves its OAuth metadata',
     path: string,
     method: string,
     params: object,
-    authenticated = true
+    token: string | null = 'rpa_toolset_test'
   ) =>
     fetch(baseUrl + path, {
       method: 'POST',
-      headers: authenticated
-        ? { ...headers, authorization: 'Bearer rpa_toolset_test' }
+      headers: token
+        ? { ...headers, authorization: `Bearer ${token}` }
         : headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
 
   const pods = '/toolsets/pods';
-  const anonymous = await send(pods, 'tools/list', {}, false);
+  const anonymous = await send(pods, 'tools/list', {}, null);
   assert.equal(anonymous.status, 401);
   const metadataUrl = `${baseUrl}/.well-known/oauth-protected-resource${pods}`;
   assert.ok(anonymous.headers.get('www-authenticate')?.includes(metadataUrl));
   await anonymous.json();
+  const revoked = await send(pods, 'tools/list', {}, 'rpa_revoked_test');
+  assert.equal(revoked.status, 401);
+  const challenge = revoked.headers.get('www-authenticate') ?? '';
+  assert.match(challenge, /error="invalid_token"/);
+  assert.ok(challenge.includes(metadataUrl));
+  await revoked.json();
   const metadata = await fetch(metadataUrl, {
     headers: { 'x-forwarded-proto': 'http' },
   });
