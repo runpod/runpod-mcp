@@ -15,8 +15,8 @@ importers:
         specifier: ^1.7.0
         version: 1.20.2
       '@runpod/plugin-knowledge':
-        specifier: 2.4.1
-        version: 2.4.1
+        specifier: 2.4.4
+        version: 2.4.4
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -34,8 +34,8 @@ importers:
         specifier: ^2.29.6
         version: 2.29.7(@types/node@20.19.24)
       '@runpod/typescript-api-sdk':
-        specifier: ^0.10.0
-        version: 0.10.0
+        specifier: ^2.0.0
+        version: 2.0.0
       '@types/node':
         specifier: ^20.10.5
         version: 20.19.24
@@ -519,12 +519,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@runpod/plugin-knowledge@2.4.1':
-    resolution: {integrity: sha512-4d9XBBuGzYcEJFBmDMFtd2r7uxq3x4BvgjZbV7HxUBor44KOY3DhJvl2FDWBj0UIAR5fjlccq2CGBZqexXbNVQ==}
+  '@runpod/plugin-knowledge@2.4.4':
+    resolution: {integrity: sha512-P6ugw3k6Hg7Y/SrZWHV1Y5Sx4YQpF8R/1Oz0dUOs0Y+KMfOxlBNQ4zs+hjNWYhgLvAjSdiBa+2fPbmhQTsEflw==}
     engines: {node: '>=20.10'}
 
-  '@runpod/typescript-api-sdk@0.10.0':
-    resolution: {integrity: sha512-4Hqwji/Cgm7p45F/Cjw26dRAucMPF3hEsYxjfTbSJK4odHLK1UlbNmOyVktxIn1LPvHErOqyJSRB+P5q5s1YLA==}
+  '@runpod/typescript-api-sdk@2.0.0':
+    resolution: {integrity: sha512-54CO1JdC5mRmRFmQcROM+bJJb0V/DYBL2L7xehbsbqPMES3BmtV7mDa/0a4kKrU0C7aoqLCAeoF9XPE04HvfGA==}
     engines: {node: '>=20'}
 
   '@types/estree@1.0.8':
@@ -2191,9 +2191,9 @@ snapshots:
   '@rollup/rollup-win32-x64-msvc@4.52.5':
     optional: true
 
-  '@runpod/plugin-knowledge@2.4.1': {}
+  '@runpod/plugin-knowledge@2.4.4': {}
 
-  '@runpod/typescript-api-sdk@0.10.0':
+  '@runpod/typescript-api-sdk@2.0.0':
     dependencies:
       openapi-fetch: 0.17.0
       structured-headers: 2.1.1

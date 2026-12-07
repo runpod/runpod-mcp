@@ -272,7 +272,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
@@ -698,7 +699,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
@@ -1005,6 +1007,15 @@ export const generatedTools: GeneratedTool[] = [
                 $ref: '#/$defs/EndpointMount',
               },
             },
+            external: {
+              type: 'array',
+              maxItems: 1,
+              description:
+                'At most one external volume. Same rules as `global`: present replaces, `[]` detaches, omitted leaves it, and it cannot be on the endpoint together with a network or global volume.',
+              items: {
+                $ref: '#/$defs/EndpointMount',
+              },
+            },
           },
         },
         EndpointScaling: {
@@ -1118,6 +1129,152 @@ export const generatedTools: GeneratedTool[] = [
               description:
                 'Adjusts the number of workers based on active in-flight requests.',
               examples: [4],
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'create-external-volume',
+    title: 'Create external volume',
+    operationId: 'createExternalVolume',
+    description:
+      'Register an external volume. Registers storage you own, such as an S3-compatible bucket, as an external volume that pods and serverless endpoints can mount. Runpod checks that the authentication can read the storage before anything is saved; rejected authentication or unreachable storage fails with `400`. Runpod never creates, empties or deletes the storage. Requires an organization account whose plan includes external volumes. Returns `201` with the registered volume, including its assigned `id`. The secret access key is never returned.',
+    method: 'POST',
+    path: '/v2/external-volumes',
+    params: [],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        body: {
+          $ref: '#/$defs/CreateExternalVolumeRequest',
+          type: 'object',
+        },
+      },
+      required: ['body'],
+      $defs: {
+        CreateExternalVolumeRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'connection'],
+          properties: {
+            name: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 191,
+              pattern: '[^\\t-\\r    -     　]',
+              description:
+                'Human-readable name, 1–191 characters with at least one non-whitespace character. Leading and trailing whitespace is trimmed.',
+              examples: ['training-data'],
+            },
+            connection: {
+              $ref: '#/$defs/ExternalVolumeConnectionInput',
+            },
+          },
+        },
+        ExternalVolumeConnectionInput: {
+          description:
+            "Where the volume's storage is and how to reach it — a discriminated union on `protocol`.",
+          oneOf: [
+            {
+              $ref: '#/$defs/S3ConnectionInput',
+            },
+          ],
+          discriminator: {
+            propertyName: 'protocol',
+            mapping: {
+              S3: '#/$defs/S3ConnectionInput',
+            },
+          },
+        },
+        S3AccessKeyAuthenticationInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['type', 'accessKeyId', 'secretAccessKey'],
+          description:
+            'An access key pair scoped to the bucket. Runpod checks that it can list and read under the prefix before saving it.',
+          properties: {
+            type: {
+              type: 'string',
+              description:
+                'Authentication discriminator. Always `ACCESS_KEY` for this variant.',
+              enum: ['ACCESS_KEY'],
+            },
+            accessKeyId: {
+              type: 'string',
+              pattern: '^[^\\x00-\\x1f\\x7f"\'\\\\]+$',
+              examples: ['AKIAIOSFODNN7EXAMPLE'],
+            },
+            secretAccessKey: {
+              type: 'string',
+              pattern: '^[^\\x00-\\x1f\\x7f"\'\\\\]+$',
+              description: 'Write-only; never returned.',
+            },
+          },
+        },
+        S3AuthenticationInput: {
+          description:
+            'How Runpod authenticates to the bucket — a discriminated union on `type`.',
+          oneOf: [
+            {
+              $ref: '#/$defs/S3AccessKeyAuthenticationInput',
+            },
+          ],
+          discriminator: {
+            propertyName: 'type',
+            mapping: {
+              ACCESS_KEY: '#/$defs/S3AccessKeyAuthenticationInput',
+            },
+          },
+        },
+        S3ConnectionInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['protocol', 'bucket', 'authentication'],
+          properties: {
+            protocol: {
+              type: 'string',
+              description:
+                'Connection discriminator. Always `S3` for this variant.',
+              enum: ['S3'],
+            },
+            bucket: {
+              type: 'string',
+              pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$',
+              description: 'Bucket name, up to 63 characters.',
+              examples: ['acme-ml'],
+            },
+            endpointUrl: {
+              type: 'string',
+              pattern: '^https://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/?$',
+              description:
+                'S3 endpoint, a public HTTPS address. Omit for Amazon S3.',
+              examples: ['https://s3.us-west-004.backblazeb2.com'],
+            },
+            region: {
+              type: 'string',
+              pattern: '^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$',
+              description: 'Bucket region. Omit to detect it at mount.',
+              examples: ['us-east-1'],
+            },
+            prefix: {
+              type: 'string',
+              maxLength: 191,
+              pattern: '^[^\\x00-\\x1f\\x7f]*$',
+              description:
+                'Key prefix to mount as the volume root. Omit for the whole bucket. Leading and trailing slashes are dropped: `/datasets/` is stored as `datasets`.',
+              examples: ['datasets'],
+            },
+            authentication: {
+              $ref: '#/$defs/S3AuthenticationInput',
             },
           },
         },
@@ -1473,7 +1630,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
@@ -1642,6 +1800,16 @@ export const generatedTools: GeneratedTool[] = [
               $ref: '#/$defs/ContainerConfig',
             },
             {
+              if: {
+                not: {
+                  required: ['templateId'],
+                },
+              },
+              then: {
+                required: ['image'],
+              },
+            },
+            {
               type: 'object',
               required: ['name'],
               description:
@@ -1712,18 +1880,28 @@ export const generatedTools: GeneratedTool[] = [
                 },
               },
             },
-            {
-              if: {
-                not: {
-                  required: ['templateId'],
-                },
-              },
-              then: {
-                required: ['image'],
-              },
-            },
           ],
           unevaluatedProperties: false,
+        },
+        ExternalMount: {
+          type: 'object',
+          required: ['volumeId'],
+          additionalProperties: false,
+          description:
+            'Reference to an ExternalVolume. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+          properties: {
+            volumeId: {
+              type: 'string',
+              description: 'ID of an existing ExternalVolume.',
+              examples: ['ext_abc'],
+            },
+            path: {
+              type: 'string',
+              description:
+                'Mount path inside the container. Optional; a default is chosen for you when omitted.',
+              examples: ['/data'],
+            },
+          },
         },
         GlobalMount: {
           type: 'object',
@@ -1771,6 +1949,15 @@ export const generatedTools: GeneratedTool[] = [
                     'At most one global volume, with no data center constraint. Combinable with `network` but not with `persistent` (rejected): a persistent disk is dropped whenever a volume is attached. Same PATCH rules as `network`.',
                   items: {
                     $ref: '#/$defs/GlobalMount',
+                  },
+                },
+                external: {
+                  type: 'array',
+                  maxItems: 1,
+                  description:
+                    'At most one external volume, with no data center constraint. A pod mounts at most one global or external volume, so `external` cannot be combined with `global`; it is combinable with `network` but not with `persistent` (both rejected).',
+                  items: {
+                    $ref: '#/$defs/ExternalMount',
                   },
                 },
               },
@@ -2163,7 +2350,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
@@ -2412,6 +2600,38 @@ export const generatedTools: GeneratedTool[] = [
         id: {
           type: 'string',
           description: 'Serverless endpoint identifier',
+        },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'delete-external-volume',
+    title: 'Delete external volume',
+    operationId: 'deleteExternalVolume',
+    description:
+      'Unregister an external volume. Unregisters an external volume. The storage and its data are left untouched. Fails with `409` while the volume is still mounted: terminate every pod that mounts it (stopped pods count) and detach it from every serverless endpoint first. Nothing is detached or terminated on your behalf.',
+    method: 'DELETE',
+    path: '/v2/external-volumes/{id}',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'External volume identifier',
         },
       },
       required: ['id'],
@@ -3751,6 +3971,38 @@ export const generatedTools: GeneratedTool[] = [
           description: 'Bucket size for endpoint metrics.',
         },
       },
+    },
+  },
+  {
+    name: 'get-external-volume',
+    title: 'Get external volume',
+    operationId: 'getExternalVolume',
+    description:
+      'Get an external volume. Returns a single external volume by ID.',
+    method: 'GET',
+    path: '/v2/external-volumes/{id}',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'External volume identifier',
+        },
+      },
+      required: ['id'],
     },
   },
   {
@@ -5652,6 +5904,54 @@ export const generatedTools: GeneratedTool[] = [
     },
   },
   {
+    name: 'list-external-volumes',
+    title: 'List external volumes',
+    operationId: 'listExternalVolumes',
+    description:
+      'List external volumes. Returns the external volumes registered to the authenticated account, cursor-paginated newest-first.',
+    method: 'GET',
+    path: '/v2/external-volumes',
+    params: [
+      {
+        name: 'cursor',
+        location: 'query',
+      },
+      {
+        name: 'limit',
+        location: 'query',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    list: {
+      rows: 'externalVolumes',
+      paged: 'api',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        cursor: {
+          type: 'string',
+          description:
+            'pagination.nextCursor from the previous page; omit for the first page.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description:
+            'Up to this many rows per page, 1-100 (default 20); a page can hold fewer.',
+        },
+      },
+    },
+  },
+  {
     name: 'list-global-volumes',
     title: 'List global volumes',
     operationId: 'listGlobalVolumes',
@@ -5872,7 +6172,7 @@ export const generatedTools: GeneratedTool[] = [
     title: 'List network volume billing',
     operationId: 'listNetworkVolumeBilling',
     description:
-      'Get network volume billing history. Returns network volume billing history for the authenticated user, split into time buckets by startTime/endTime with bucketSize or by lastN recent buckets. Use networkVolumeId to filter to one volume; without it, records are emitted per volume per bucket. Each record includes standard storage, high-performance storage, and total amounts, while metadata reports the resolved query, distinct volume count, and totals across the returned records.',
+      'Get network volume billing history. Returns network volume billing history for the authenticated user, split into time buckets by startTime/endTime with bucketSize or by lastN recent buckets. Use networkVolumeId to filter to one volume; without it, records are emitted per volume per bucket. Each record includes standard storage, high-performance storage, and total amounts, plus the storage time and volume size billed, while metadata reports the resolved query, distinct volume count, and totals across the returned records.',
     method: 'GET',
     path: '/v2/billing/network-volumes',
     params: [
@@ -6248,7 +6548,7 @@ export const generatedTools: GeneratedTool[] = [
     title: 'List Pod billing',
     operationId: 'listPodBilling',
     description:
-      'Get pod billing history. Returns pod-only billing detail for the authenticated user, split into time buckets by startTime/endTime with bucketSize or by lastN recent buckets. Use podId to narrow the response to one GPU or CPU pod; without it, records are emitted per pod per bucket. Each record includes podId, GPU, CPU, disk, and total amounts, while metadata echoes the resolved query and totals across the pod records. Use listBilling when you need aggregate spend across every billable resource family.',
+      'Get pod billing history. Returns pod-only billing detail for the authenticated user, split into time buckets by startTime/endTime with bucketSize or by lastN recent buckets. Use podId to narrow the response to one GPU or CPU pod; without it, records are emitted per pod per bucket; gpuTypeId narrows it to one GPU type. Each record includes podId, GPU, CPU, disk, and total amounts, plus the time and disk size billed, while metadata echoes the resolved query and totals across the pod records. Use listBilling when you need aggregate spend across every billable resource family.',
     method: 'GET',
     path: '/v2/billing/pods',
     params: [
@@ -6270,6 +6570,10 @@ export const generatedTools: GeneratedTool[] = [
       },
       {
         name: 'podId',
+        location: 'query',
+      },
+      {
+        name: 'gpuTypeId',
         location: 'query',
       },
     ],
@@ -6313,6 +6617,11 @@ export const generatedTools: GeneratedTool[] = [
         podId: {
           type: 'string',
           description: 'Filter to a specific pod (GPU or CPU).',
+        },
+        gpuTypeId: {
+          type: 'string',
+          description:
+            'Filter to spend on one GPU type, as returned by GET /v2/catalog/gpus. CPU pods and CPU serverless workers have no GPU type, so their spend is left out when this is set.',
         },
         limit: {
           type: 'integer',
@@ -6728,6 +7037,10 @@ export const generatedTools: GeneratedTool[] = [
         name: 'serverlessId',
         location: 'query',
       },
+      {
+        name: 'gpuTypeId',
+        location: 'query',
+      },
     ],
     hasBody: false,
     annotations: {
@@ -6769,6 +7082,11 @@ export const generatedTools: GeneratedTool[] = [
         serverlessId: {
           type: 'string',
           description: 'Filter to a specific serverless endpoint.',
+        },
+        gpuTypeId: {
+          type: 'string',
+          description:
+            'Filter to spend on one GPU type, as returned by GET /v2/catalog/gpus. CPU pods and CPU serverless workers have no GPU type, so their spend is left out when this is set.',
         },
         limit: {
           type: 'integer',
@@ -7205,7 +7523,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
@@ -7345,6 +7664,15 @@ export const generatedTools: GeneratedTool[] = [
             global: {
               type: 'array',
               maxItems: 1,
+              items: {
+                $ref: '#/$defs/EndpointMount',
+              },
+            },
+            external: {
+              type: 'array',
+              maxItems: 1,
+              description:
+                'At most one external volume. Same rules as `global`: present replaces, `[]` detaches, omitted leaves it, and it cannot be on the endpoint together with a network or global volume.',
               items: {
                 $ref: '#/$defs/EndpointMount',
               },
@@ -7560,6 +7888,170 @@ export const generatedTools: GeneratedTool[] = [
             },
           ],
           unevaluatedProperties: false,
+        },
+      },
+    },
+  },
+  {
+    name: 'update-external-volume',
+    title: 'Update external volume',
+    operationId: 'updateExternalVolume',
+    description:
+      'Update an external volume. Updates mutable fields on an external volume. Only provided fields are changed. The connection is fixed at registration.',
+    method: 'PATCH',
+    path: '/v2/external-volumes/{id}',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'External volume identifier',
+        },
+        body: {
+          $ref: '#/$defs/UpdateExternalVolumeRequest',
+          type: 'object',
+        },
+      },
+      required: ['id', 'body'],
+      $defs: {
+        UpdateExternalVolumeRequest: {
+          type: 'object',
+          additionalProperties: false,
+          minProperties: 1,
+          description:
+            'Only the provided fields are updated. At least one field must be present; an empty body is rejected. The connection is fixed at registration: register the storage again to change it.',
+          properties: {
+            name: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 191,
+              pattern: '[^\\t-\\r    -     　]',
+              description:
+                'New human-readable name, 1–191 characters with at least one non-whitespace character. Leading and trailing whitespace is trimmed.',
+              examples: ['renamed-volume'],
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'update-external-volume-authentication',
+    title: 'Update external volume authentication',
+    operationId: 'updateExternalVolumeAuthentication',
+    description:
+      "Replace an external volume's authentication. Replaces the volume's whole `authentication`, including its `type`. The new authentication is checked against the storage first; on failure the stored authentication is unchanged and the request fails with `400`. Pods and serverless workers started afterwards use the new authentication; running ones keep the old one until they restart.",
+    method: 'PUT',
+    path: '/v2/external-volumes/{id}/authentication',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'External volume identifier',
+        },
+        body: {
+          $ref: '#/$defs/UpdateExternalVolumeAuthenticationRequest',
+        },
+      },
+      required: ['id', 'body'],
+      $defs: {
+        S3AccessKeyAuthenticationInput: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['type', 'accessKeyId', 'secretAccessKey'],
+          description:
+            'An access key pair scoped to the bucket. Runpod checks that it can list and read under the prefix before saving it.',
+          properties: {
+            type: {
+              type: 'string',
+              description:
+                'Authentication discriminator. Always `ACCESS_KEY` for this variant.',
+              enum: ['ACCESS_KEY'],
+            },
+            accessKeyId: {
+              type: 'string',
+              pattern: '^[^\\x00-\\x1f\\x7f"\'\\\\]+$',
+              examples: ['AKIAIOSFODNN7EXAMPLE'],
+            },
+            secretAccessKey: {
+              type: 'string',
+              pattern: '^[^\\x00-\\x1f\\x7f"\'\\\\]+$',
+              description: 'Write-only; never returned.',
+            },
+          },
+        },
+        S3AuthenticationInput: {
+          description:
+            'How Runpod authenticates to the bucket — a discriminated union on `type`.',
+          oneOf: [
+            {
+              $ref: '#/$defs/S3AccessKeyAuthenticationInput',
+            },
+          ],
+          discriminator: {
+            propertyName: 'type',
+            mapping: {
+              ACCESS_KEY: '#/$defs/S3AccessKeyAuthenticationInput',
+            },
+          },
+        },
+        S3AuthenticationUpdate: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['protocol', 'authentication'],
+          properties: {
+            protocol: {
+              type: 'string',
+              description:
+                "The volume's protocol. Always `S3` for this variant.",
+              enum: ['S3'],
+            },
+            authentication: {
+              $ref: '#/$defs/S3AuthenticationInput',
+            },
+          },
+        },
+        UpdateExternalVolumeAuthenticationRequest: {
+          description:
+            "The volume's new authentication, under the volume's `protocol` — a discriminated union on `protocol`.",
+          oneOf: [
+            {
+              $ref: '#/$defs/S3AuthenticationUpdate',
+            },
+          ],
+          discriminator: {
+            propertyName: 'protocol',
+            mapping: {
+              S3: '#/$defs/S3AuthenticationUpdate',
+            },
+          },
         },
       },
     },
@@ -7969,7 +8461,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
@@ -8016,6 +8509,31 @@ export const generatedTools: GeneratedTool[] = [
               },
             },
           ],
+        },
+        ExternalMountPatch: {
+          type: 'object',
+          required: ['volumeId'],
+          additionalProperties: false,
+          description: "Mounts, moves, or unmounts the pod's external volume.",
+          properties: {
+            volumeId: {
+              type: 'string',
+              description: 'ID of an existing ExternalVolume.',
+              examples: ['ext_abc'],
+            },
+            path: {
+              type: 'string',
+              minLength: 1,
+              description:
+                'Mount path inside the container. Optional; when mounting, a default is chosen for you if omitted.',
+              examples: ['/data'],
+            },
+            remove: {
+              type: 'boolean',
+              description:
+                'Unmount the volume. Cannot be combined with `path`.',
+            },
+          },
         },
         GlobalMountPatch: {
           type: 'object',
@@ -8120,6 +8638,15 @@ export const generatedTools: GeneratedTool[] = [
                 'Global volumes to mount, move, or unmount. Up to 2 entries, so a request can swap the global volume; the pod can still hold at most 1 afterwards.',
               items: {
                 $ref: '#/$defs/GlobalMountPatch',
+              },
+            },
+            external: {
+              type: 'array',
+              maxItems: 2,
+              description:
+                'External volumes to mount, move, or unmount. Up to 2 entries, so a request can swap the external volume. Afterwards the pod can hold at most one global or external volume.',
+              items: {
+                $ref: '#/$defs/ExternalMountPatch',
               },
             },
           },
@@ -8476,7 +9003,8 @@ export const generatedTools: GeneratedTool[] = [
             disk: {
               type: 'integer',
               minimum: 1,
-              description: 'Container disk in GB (ephemeral, wiped on restart)',
+              description:
+                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
               examples: [50],
             },
             env: {
