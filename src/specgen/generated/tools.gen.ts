@@ -1151,6 +1151,7 @@ export const generatedTools: GeneratedTool[] = [
       idempotentHint: false,
       openWorldHint: true,
     },
+    schemaOnDemand: true,
     inputSchema: {
       type: 'object',
       properties: {
@@ -7910,7 +7911,7 @@ export const generatedTools: GeneratedTool[] = [
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
-      idempotentHint: false,
+      idempotentHint: true,
       openWorldHint: true,
     },
     inputSchema: {
@@ -7965,10 +7966,11 @@ export const generatedTools: GeneratedTool[] = [
     hasBody: true,
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: true,
     },
+    schemaOnDemand: true,
     inputSchema: {
       type: 'object',
       properties: {
@@ -7978,6 +7980,7 @@ export const generatedTools: GeneratedTool[] = [
         },
         body: {
           $ref: '#/$defs/UpdateExternalVolumeAuthenticationRequest',
+          type: 'object',
         },
       },
       required: ['id', 'body'],

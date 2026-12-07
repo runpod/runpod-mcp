@@ -107,6 +107,11 @@ annotations:
     idempotentHint: true
   updateNetworkVolume:
     idempotentHint: true
+  updateExternalVolume:
+    idempotentHint: true
+  # Replaces credentials. A caller cannot read the old secret back.
+  updateExternalVolumeAuthentication:
+    destructiveHint: true
   # PATCH, but it overwrites the image, env, registry and container settings
   # and can flip a private template public; the old values are not kept.
   updateTemplate:
@@ -355,6 +360,8 @@ schemaOnDemand:
   - updateTemplate
   - createSecret
   - updateSecret
+  - createExternalVolume
+  - updateExternalVolumeAuthentication
 
 # Schema address -> argument description served instead of the spec's. The
 # generator compacts every spec description (specgen/generator/prose.ts); list
