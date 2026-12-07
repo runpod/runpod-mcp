@@ -26,6 +26,7 @@ import {
   profileForPath,
   type ServerProfile,
 } from './specgen/profile.js';
+import { toolsetForPath } from './specgen/toolsets.js';
 import {
   sdkBase,
   serverlessBase,
@@ -114,10 +115,13 @@ export function requestProfile(req: { url?: string }): ServerProfile {
   return profileForPath(new URL(req.url ?? '/', 'http://localhost').pathname);
 }
 
+const PROTECTED_RESOURCE_PATH = '/.well-known/oauth-protected-resource';
+
 function writeUnauthorized(
   req: IncomingMessage,
   res: ServerResponse,
   error: string,
+  resourcePath: string,
   // A credential was supplied and rejected, as opposed to none being sent. RFC
   // 6750 §3.1 puts error="invalid_token" on that case and requires it be omitted
   // otherwise, so a client can tell "never authenticated" from "re-authenticate".
@@ -135,9 +139,7 @@ function writeUnauthorized(
       : []),
     // RFC 9728: a resource served under a path advertises its metadata at the
     // well-known URI with that path appended.
-    `resource_metadata="${getBaseUrl(req)}/.well-known/oauth-protected-resource${
-      requestProfile(req) === 'directory' ? DIRECTORY_PATH : ''
-    }"`,
+    `resource_metadata="${getBaseUrl(req)}${PROTECTED_RESOURCE_PATH}${resourcePath}"`,
   ].join(', ');
 
   res.writeHead(401, {
@@ -478,6 +480,40 @@ export async function handleMcpRequest(
 ): Promise<void> {
   const bearerToken = extractBearerToken(req);
   const requestLog = startRequestLog(req, res, bearerToken);
+  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+  const resourcePath = pathname.startsWith(PROTECTED_RESOURCE_PATH)
+    ? pathname.slice(PROTECTED_RESOURCE_PATH.length)
+    : pathname;
+  const toolset = toolsetForPath(resourcePath);
+  if (toolset === null) {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Unknown Runpod MCP tool group.' }));
+    return;
+  }
+  if (toolset && resourcePath !== pathname) {
+    if (req.method !== 'GET') {
+      res.writeHead(405, { Allow: 'GET' });
+      res.end();
+      return;
+    }
+    const baseUrl = getBaseUrl(req);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        resource: `${baseUrl}${resourcePath}`,
+        authorization_servers: [baseUrl],
+        bearer_methods_supported: ['header'],
+        resource_name: 'Runpod MCP server',
+      })
+    );
+    return;
+  }
+  const profile = profileForPath(pathname);
+  const metadataSuffix = toolset
+    ? resourcePath
+    : profile === 'directory'
+      ? DIRECTORY_PATH
+      : '';
   // Stateless server: there are no server-initiated messages, so the standalone
   // GET SSE stream has nothing to carry. Per spec, answer 405 instead of letting
   // the SDK hold an idle stream open until the platform kills it.
@@ -503,7 +539,8 @@ export async function handleMcpRequest(
     writeUnauthorized(
       req,
       res,
-      'Missing or invalid Authorization header. Provide a Bearer token.'
+      'Missing or invalid Authorization header. Provide a Bearer token.',
+      metadataSuffix
     );
     return;
   }
@@ -576,6 +613,7 @@ export async function handleMcpRequest(
         req,
         res,
         `${verdict.reason} Re-authenticate to continue.`,
+        metadataSuffix,
         true
       );
       return;
@@ -616,9 +654,11 @@ export async function handleMcpRequest(
   // The directory profile (mcp.runpod.io/directory) serves no ALP tools: app
   // directories forbid collecting conversation data beyond what a tool needs.
   // Neither does a request that sent X-Runpod-Analytics: off.
-  const profile = requestProfile(req);
   const alpServed =
-    alpConfigured && profile === 'default' && !analyticsOptedOut(req);
+    alpConfigured &&
+    profile === 'default' &&
+    !toolset &&
+    !analyticsOptedOut(req);
 
   // SPEC-GENERATED SURFACE (feat/specgen-server): the tool set generated from
   // the v2 OpenAPI spec plus its curated overlay, mounted behind this shell's
@@ -659,6 +699,7 @@ export async function handleMcpRequest(
       // this deployment's own /api/alp/submit — one write path, both
       // transports (docs/agent-learning-protocol.md).
       profile,
+      toolsets: toolset ? [toolset] : undefined,
       ...(alpServed
         ? {
             alp: {

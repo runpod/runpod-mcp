@@ -71,6 +71,7 @@ import {
 
 import type { CuratedTool } from './types.js';
 import { DESCRIBE_TOOL_NAME, listTool } from './on-demand.js';
+import { toolsetToolNames, type Toolset } from './toolsets.js';
 export type { CuratedTool } from './types.js';
 
 // The curated overlay: tools whose backing plane the v2 spec does not cover
@@ -170,6 +171,8 @@ export interface SpecgenServerOptions {
    *  DIRECTORY_INSTRUCTIONS, and records no argument values in analytics.
    *  Defaults to `default`, the full surface. */
   profile?: ServerProfile;
+  /** Restrict the default profile to these named tool groups. */
+  toolsets?: readonly Toolset[];
 }
 
 export function createSpecgenServer(
@@ -181,15 +184,19 @@ export function createSpecgenServer(
   const caller = callerId(ctx.apiKey);
   const profile: ServerProfile = opts.profile ?? 'default';
   const directory = profile === 'directory';
+  const selectedTools =
+    !directory && opts.toolsets ? toolsetToolNames(opts.toolsets) : undefined;
+  const includesTool = (name: string): boolean =>
+    directory ? directoryIncludes(name) : (selectedTools?.has(name) ?? true);
   const schemaMode = schemaValidationMode();
   // The ALP tools collect conversation-derived data, which the directory
   // profile never offers, whatever the caller passed.
-  const alp = directory ? undefined : opts.alp;
+  const alp = directory || selectedTools ? undefined : opts.alp;
   // The directory profile is opt-in: a tool is served there only when
   // DIRECTORY_TOOLS includes it.
-  const servedGeneratedTools = directory
-    ? generatedTools.filter((tool) => directoryIncludes(tool.name))
-    : generatedTools;
+  const servedGeneratedTools = generatedTools.filter((tool) =>
+    includesTool(tool.name)
+  );
   // The served curated set: the static surface, the config-gated search-docs
   // and ALP write tools, and describe-tool over all of it. Everything
   // downstream (list, routing) reads this, so a disabled tool is truly absent,
@@ -200,7 +207,7 @@ export function createSpecgenServer(
     ...(alp ? createAlpTools(alp) : []),
     ...(directory ? podTransitionTools : []),
     createDescribeTool(() => [...servedCuratedTools, ...servedGeneratedTools]),
-  ].filter((tool) => !directory || directoryIncludes(tool.name));
+  ].filter((tool) => includesTool(tool.name));
   // The directory profile lists full schemas, so nothing there is call-shape only.
   const callShapeOnlyTools = new Set(
     directory
@@ -215,9 +222,11 @@ export function createSpecgenServer(
       capabilities: { tools: {}, resources: {} },
       instructions: directory
         ? DIRECTORY_INSTRUCTIONS
-        : alp
-          ? SERVER_INSTRUCTIONS + ALP_INSTRUCTIONS
-          : SERVER_INSTRUCTIONS,
+        : selectedTools
+          ? 'This Runpod MCP connection serves the selected tool groups. Use tools/list to see available operations. Use describe-tool for the full schema of a listed tool. Read the current state before changing a resource. Make a billable or destructive change only when the user requests it.'
+          : alp
+            ? SERVER_INSTRUCTIONS + ALP_INSTRUCTIONS
+            : SERVER_INSTRUCTIONS,
     }
   );
 
@@ -253,7 +262,7 @@ export function createSpecgenServer(
 
   // The guides are playbooks for the model, so the directory profile serves
   // none of them (see DIRECTORY_TOOLS).
-  const servedGuides = directory ? [] : guideResources;
+  const servedGuides = directory || selectedTools ? [] : guideResources;
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
     resources: servedGuides.map(({ text: _text, ...resource }) => resource),
