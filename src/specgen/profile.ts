@@ -188,6 +188,16 @@ export const DIRECTORY_TOOLS: Readonly<Record<string, DirectoryDecision>> = {
   'update-secret': { include: false, reason: CREDENTIAL_INPUT },
   'create-registry': { include: false, reason: CREDENTIAL_INPUT },
   'update-registry': { include: false, reason: CREDENTIAL_INPUT },
+  'create-external-volume': { include: false, reason: CREDENTIAL_INPUT },
+  'update-external-volume-authentication': {
+    include: false,
+    reason: CREDENTIAL_INPUT,
+  },
+  // External volume responses include the storage access key ID.
+  'get-external-volume': { include: false, reason: CREDENTIAL_MANAGEMENT },
+  'list-external-volumes': { include: false, reason: CREDENTIAL_MANAGEMENT },
+  'update-external-volume': { include: false, reason: CREDENTIAL_MANAGEMENT },
+  'delete-external-volume': { include: false, reason: CREDENTIAL_MANAGEMENT },
   report_feedback: { include: false, reason: ALP },
   save_to_journal: { include: false, reason: ALP },
   read_journal: { include: false, reason: ALP },

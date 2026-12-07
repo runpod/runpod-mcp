@@ -181,6 +181,18 @@ test('no directory tool asks for a credential as input', async () => {
   );
 });
 
+test('the directory excludes external-volume tools that handle storage credentials', async (t) => {
+  const client = await connect({ profile: 'directory' });
+  t.after(() => client.close());
+  const { tools } = await client.listTools();
+  assert.deepEqual(
+    tools
+      .map(({ name }) => name)
+      .filter((name) => /-external-volumes?(?:-|$)/.test(name)),
+    []
+  );
+});
+
 test('directory tools that take a request body name the API they call', async () => {
   const client = await connect({ profile: 'directory' });
   const { tools } = await client.listTools();
