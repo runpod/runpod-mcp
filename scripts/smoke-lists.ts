@@ -517,6 +517,10 @@ const FAKE_ONLY_LIVE: Record<string, string> = {
     'fake API only: needs a global volume, whose requests bill',
   'list-global-volume-tokens':
     'fake API only: needs a global volume, whose requests bill',
+  'list-global-volume-snapshots':
+    'fake API only: needs a global volume on an account with snapshots enabled',
+  'list-global-volume-forks':
+    'fake API only: needs a global volume on an account with snapshots enabled',
   'list-organization-users':
     'fake API only: needs a key with membership scopes',
   'list-organization-roles':

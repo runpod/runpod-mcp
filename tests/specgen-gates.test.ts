@@ -434,7 +434,14 @@ test('generation freshness check rejects stale schemas and config without writin
 // list-global-volume-tokens. The URL tools say how the agent moves each file
 // itself. Generated 31,271 to 33,585 tokens (+2,314); the budget keeps its 239
 // tokens of headroom.
-const GENERATED_SURFACE_TOKEN_BUDGET = 33_824;
+// The global volume snapshot tools add six operations served in full:
+// list-global-volume-snapshots, get-global-volume-snapshot,
+// create-global-volume-snapshot, update-global-volume-snapshot,
+// delete-global-volume-snapshot and list-global-volume-forks, and
+// create-global-volume gains source, which creates a fork, with the fork
+// limits and billing in its description. Generated 33,585 to 35,149 tokens
+// (+1,564); the budget keeps its 239 tokens of headroom.
+const GENERATED_SURFACE_TOKEN_BUDGET = 35_388;
 const CURATED_SURFACE_TOKEN_BUDGET = 7_175;
 // No one argument description may crowd the surface. The cap was 400 B; the
 // longest description on 2026-11-20 is 94 tokens (377 B, templateId on

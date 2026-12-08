@@ -1287,7 +1287,9 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Create global volume',
     operationId: 'createGlobalVolume',
     description:
-      'Create a global volume. Provisions a new global volume — storage that mounts into workloads in any data center. Only a `name` is required; storage is provisioned for you. Accounts have a cap on how many global volumes they can hold; creating one past it fails with `400`. Returns `201` with the created global volume, including its assigned `id`.',
+      "Create a global volume: storage that mounts into Pods and Serverless workers in any data center. Only name is required; past the account's volume cap the call answers 400. With source, the volume is a fork of another global volume: as of source.snapshotId, or as it is now, which takes a snapshot of it. A fork copies no data, writes to it never reach the source, and the source and that snapshot cannot be deleted while the fork exists. To restore a snapshot, fork it under a new name: a volume is never rolled back in place. A volume has at most 100 forks and 100 snapshots, and a fork is at most 5 forks deep (400 past each); an account creates at most 100 forks an hour (429 with Retry-After). BILLABLE: a fork is a new volume that, like any global volume, bills per GB-month for stored data above the account's free 100 GB; state that before creating one.",
+    directoryDescription:
+      "Create a global volume: storage that mounts into Pods and Serverless workers in any data center. With source, the volume is a fork of another global volume, as of one of its snapshots or as it is now, which takes a snapshot of it. A fork copies no data, writes to it never reach the source, and the source and that snapshot cannot be deleted while the fork exists. Restoring a snapshot is a fork of it under a new name; a volume is never rolled back in place. A volume has at most 100 forks and 100 snapshots, a fork is at most 5 forks deep, and an account creates at most 100 forks an hour. A fork, like any global volume, bills per GB-month for stored data above the account's free 100 GB.",
     method: 'POST',
     path: '/v2/global-volumes',
     params: [],
@@ -1321,6 +1323,31 @@ export const generatedTools: GeneratedTool[] = [
               description:
                 'Human-readable name, 1–191 characters with at least one non-whitespace character. Leading and trailing whitespace is trimmed.',
               examples: ['training-data'],
+            },
+            source: {
+              $ref: '#/$defs/GlobalVolumeSource',
+            },
+          },
+        },
+        GlobalVolumeSource: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['volumeId'],
+          description:
+            'Creates the volume as a fork of another global volume of the account, as it is now or as of one of its snapshots.',
+          properties: {
+            volumeId: {
+              type: 'string',
+              minLength: 1,
+              description: 'The volume to fork.',
+              examples: ['gsb_abc'],
+            },
+            snapshotId: {
+              type: 'string',
+              minLength: 1,
+              description:
+                'A snapshot of `volumeId`. Omit it to fork the volume as it is now.',
+              examples: ['gvs_abc'],
             },
           },
         },
@@ -1410,6 +1437,59 @@ export const generatedTools: GeneratedTool[] = [
           default: 900,
           description: 'How long each URL works, in seconds. Defaults to 900.',
           examples: [900],
+        },
+      },
+    },
+  },
+  {
+    name: 'create-global-volume-snapshot',
+    title: 'Create global volume snapshot',
+    operationId: 'createGlobalVolumeSnapshot',
+    description:
+      'Snapshot a global volume. Takes a snapshot of the volume as it is now. It copies no data. Send `{}` for a snapshot without a name. A volume holds up to 100 snapshots; one more answers `400`. Answers `409` when the name is taken on the volume, or when the volume cannot be snapshotted yet. Answers `403` when global volume snapshots are not enabled for the account.',
+    method: 'POST',
+    path: '/v2/global-volumes/{id}/snapshots',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        body: {
+          $ref: '#/$defs/CreateGlobalVolumeSnapshotRequest',
+          type: 'object',
+        },
+      },
+      required: ['id', 'body'],
+      $defs: {
+        CreateGlobalVolumeSnapshotRequest: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            name: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 63,
+              pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$',
+              description:
+                "Optional. 1–63 letters, digits, `.`, `_` and `-`, starting with a letter or digit, and unique among the volume's snapshots.",
+              examples: ['v1'],
+            },
+          },
         },
       },
     },
@@ -2826,7 +2906,7 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Delete global volume',
     operationId: 'deleteGlobalVolume',
     description:
-      'Delete a global volume. Permanently deletes a global volume and its stored data. Fails with `409` while the volume is still mounted: terminate every pod that mounts it (stopped pods count) and detach it from every serverless endpoint first. Nothing is detached or terminated on your behalf.',
+      'Delete a global volume. Permanently deletes a global volume and its stored data. Fails with `409` while the volume is still mounted: terminate every pod that mounts it (stopped pods count) and detach it from every serverless endpoint first. It also fails with `409` while volumes forked from it exist; delete them first. Nothing is detached, terminated or deleted on your behalf.',
     method: 'DELETE',
     path: '/v2/global-volumes/{id}',
     params: [
@@ -2914,6 +2994,48 @@ export const generatedTools: GeneratedTool[] = [
           examples: ['models/llama/'],
         },
       },
+    },
+  },
+  {
+    name: 'delete-global-volume-snapshot',
+    title: 'Delete global volume snapshot',
+    operationId: 'deleteGlobalVolumeSnapshot',
+    description:
+      'Delete a snapshot of a global volume permanently. While volumes forked from it exist, the delete answers 409 and lists them in forks; they have to be deleted first. Verify the snapshot with get-global-volume-snapshot first; delete only snapshots your own tool calls took in this conversation, or the one the user asked you to delete by id — a name found by listing is not attribution.',
+    directoryDescription:
+      'Delete a snapshot of a global volume permanently. While volumes forked from it exist, the delete is refused with 409 and the answer lists them in forks.',
+    method: 'DELETE',
+    path: '/v2/global-volumes/{id}/snapshots/{snapshotId}',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'snapshotId',
+        location: 'path',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        snapshotId: {
+          type: 'string',
+          description: 'Snapshot identifier',
+        },
+      },
+      required: ['id', 'snapshotId'],
     },
   },
   {
@@ -4281,6 +4403,46 @@ export const generatedTools: GeneratedTool[] = [
         },
       },
       required: ['id'],
+    },
+  },
+  {
+    name: 'get-global-volume-snapshot',
+    title: 'Get global volume snapshot',
+    operationId: 'getGlobalVolumeSnapshot',
+    description:
+      'Get a snapshot of a global volume. Returns one snapshot of the volume. Answers `403` when global volume snapshots are not enabled for the account.',
+    method: 'GET',
+    path: '/v2/global-volumes/{id}/snapshots/{snapshotId}',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'snapshotId',
+        location: 'path',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        snapshotId: {
+          type: 'string',
+          description: 'Snapshot identifier',
+        },
+      },
+      required: ['id', 'snapshotId'],
     },
   },
   {
@@ -6282,6 +6444,120 @@ export const generatedTools: GeneratedTool[] = [
           examples: ['models/llama/'],
         },
       },
+    },
+  },
+  {
+    name: 'list-global-volume-forks',
+    title: 'List global volume forks',
+    operationId: 'listGlobalVolumeForks',
+    description:
+      "List volumes forked from a global volume. Returns the volumes forked directly from this one that are ready and visible to the caller, newest first. An empty list does not mean the volume can be deleted: a fork still being created or not visible to the caller blocks the delete too. The `forks` in the delete's `409` is the complete list. Answers `403` when global volume snapshots are not enabled for the account.",
+    method: 'GET',
+    path: '/v2/global-volumes/{id}/forks',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'cursor',
+        location: 'query',
+      },
+      {
+        name: 'limit',
+        location: 'query',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    list: {
+      rows: 'globalVolumes',
+      paged: 'api',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        cursor: {
+          type: 'string',
+          description:
+            'pagination.nextCursor from the previous page; omit for the first page.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description:
+            'Up to this many rows per page, 1-100 (default 20); a page can hold fewer.',
+        },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'list-global-volume-snapshots',
+    title: 'List global volume snapshots',
+    operationId: 'listGlobalVolumeSnapshots',
+    description:
+      "List snapshots of a global volume. Returns the volume's snapshots, newest first. Answers `403` when global volume snapshots are not enabled for the account.",
+    method: 'GET',
+    path: '/v2/global-volumes/{id}/snapshots',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'cursor',
+        location: 'query',
+      },
+      {
+        name: 'limit',
+        location: 'query',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    list: {
+      rows: 'snapshots',
+      paged: 'api',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        cursor: {
+          type: 'string',
+          description:
+            'pagination.nextCursor from the previous page; omit for the first page.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description:
+            'Up to this many rows per page, 1-100 (default 20); a page can hold fewer.',
+        },
+      },
+      required: ['id'],
     },
   },
   {
@@ -8498,6 +8774,68 @@ export const generatedTools: GeneratedTool[] = [
               description:
                 'New human-readable name, 1–191 characters with at least one non-whitespace character. Leading and trailing whitespace is trimmed.',
               examples: ['renamed-volume'],
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    name: 'update-global-volume-snapshot',
+    title: 'Update global volume snapshot',
+    operationId: 'updateGlobalVolumeSnapshot',
+    description:
+      "Rename a snapshot of a global volume. Changes the snapshot's name; its contents never change. Volumes forked from it are unaffected. Answers `409` when the name is taken on the volume, and `403` when global volume snapshots are not enabled for the account.",
+    method: 'PATCH',
+    path: '/v2/global-volumes/{id}/snapshots/{snapshotId}',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'snapshotId',
+        location: 'path',
+      },
+    ],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        snapshotId: {
+          type: 'string',
+          description: 'Snapshot identifier',
+        },
+        body: {
+          $ref: '#/$defs/UpdateGlobalVolumeSnapshotRequest',
+          type: 'object',
+        },
+      },
+      required: ['id', 'snapshotId', 'body'],
+      $defs: {
+        UpdateGlobalVolumeSnapshotRequest: {
+          type: 'object',
+          additionalProperties: false,
+          minProperties: 1,
+          properties: {
+            name: {
+              type: ['string', 'null'],
+              minLength: 1,
+              maxLength: 63,
+              pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*$',
+              description:
+                'The new name, under the rules on create. `null` removes the name.',
+              examples: ['prod'],
             },
           },
         },

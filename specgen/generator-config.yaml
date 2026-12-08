@@ -138,6 +138,8 @@ annotations:
     idempotentHint: true
   updateTag:
     idempotentHint: true
+  updateGlobalVolumeSnapshot:
+    idempotentHint: true
   # PATCH that overwrites a stored username and password: the previous values
   # cannot be read back.
   updateRegistry:
@@ -292,6 +294,27 @@ descriptions:
     list-global-volume-files first; delete only files your own tool calls
     uploaded in this conversation, or the path the user asked you to delete —
     a path found by listing is not attribution.
+  createGlobalVolume: >-
+    Create a global volume: storage that mounts into Pods and Serverless
+    workers in any data center. Only name is required; past the account's
+    volume cap the call answers 400. With source, the volume is a fork of
+    another global volume: as of source.snapshotId, or as it is now, which
+    takes a snapshot of it. A fork copies no data, writes to it never reach
+    the source, and the source and that snapshot cannot be deleted while the
+    fork exists. To restore a snapshot, fork it under a new name: a volume is
+    never rolled back in place. A volume has at most 100 forks and 100
+    snapshots, and a fork is at most 5 forks deep (400 past each); an account
+    creates at most 100 forks an hour (429 with Retry-After). BILLABLE: a fork
+    is a new volume that, like any global volume, bills per GB-month for
+    stored data above the account's free 100 GB; state that before creating
+    one.
+  deleteGlobalVolumeSnapshot: >-
+    Delete a snapshot of a global volume permanently. While volumes forked
+    from it exist, the delete answers 409 and lists them in forks; they have
+    to be deleted first. Verify the snapshot with get-global-volume-snapshot
+    first; delete only snapshots your own tool calls took in this
+    conversation, or the one the user asked you to delete by id — a name
+    found by listing is not attribution.
 
 # operationId -> description served only in the directory profile
 # (mcp.runpod.io/directory, src/specgen/profile.ts). App directories reject
@@ -334,6 +357,17 @@ directoryDescriptions:
     worker) or the cpu array of CPU flavor configurations. type and scaling
     are required and set the request-routing model. Workers cold-start on
     their first job, which commonly takes minutes.
+  createGlobalVolume: >-
+    Create a global volume: storage that mounts into Pods and Serverless
+    workers in any data center. With source, the volume is a fork of another
+    global volume, as of one of its snapshots or as it is now, which takes a
+    snapshot of it. A fork copies no data, writes to it never reach the
+    source, and the source and that snapshot cannot be deleted while the fork
+    exists. Restoring a snapshot is a fork of it under a new name; a volume is
+    never rolled back in place. A volume has at most 100 forks and 100
+    snapshots, a fork is at most 5 forks deep, and an account creates at most
+    100 forks an hour. A fork, like any global volume, bills per GB-month for
+    stored data above the account's free 100 GB.
   createGlobalVolumeDownloadUrls: >-
     Return signed download URLs for files on a global volume, one per path, in
     request order. Each URL takes an HTTP GET with no Authorization header and
@@ -364,6 +398,10 @@ directoryDescriptions:
     directory and everything under it; the volume root cannot be deleted. Each
     call deletes up to 10,000 objects, and hasMore says objects remain under
     the path.
+  deleteGlobalVolumeSnapshot: >-
+    Delete a snapshot of a global volume permanently. While volumes forked
+    from it exist, the delete is refused with 409 and the answer lists them
+    in forks.
   deletePod: >-
     Terminate a Pod permanently. Its container disk is lost; data on an
     attached network volume is kept. Stopping a Pod instead releases its
