@@ -61,6 +61,45 @@ test('every exclusion states a reason; replacements are actually served', () => 
   }
 });
 
+// The property names a schema declares, following $ref.
+function propertyNames(node: unknown, seen = new Set<string>()): string[] {
+  if (!node || typeof node !== 'object') return [];
+  const { $ref } = node as { $ref?: string };
+  if ($ref) {
+    if (seen.has($ref)) return [];
+    seen.add($ref);
+    const path = $ref.slice(2).split('/');
+    return propertyNames(
+      path.reduce((at, key) => at?.[key], spec),
+      seen
+    );
+  }
+  return Object.entries(node).flatMap(([key, value]) =>
+    key === 'properties' && value && typeof value === 'object'
+      ? [...Object.keys(value), ...propertyNames(value, seen)]
+      : propertyNames(value, seen)
+  );
+}
+
+// Global volume files move through signed URLs, one per file. An operation
+// that returns S3 credentials for a whole volume stays excluded, so they
+// never reach the model's context or the transcript.
+test('no generated tool returns storage credentials', () => {
+  const leaking = generatedTools.filter((tool) => {
+    const { responses } = spec.paths[tool.path][tool.method.toLowerCase()];
+    const success = Object.entries(responses ?? {}).filter(([status]) =>
+      status.startsWith('2')
+    );
+    return propertyNames(success).some((name) =>
+      ['secretAccessKey', 'sessionToken'].includes(name)
+    );
+  });
+  assert.deepEqual(
+    leaking.map((tool) => tool.name),
+    []
+  );
+});
+
 test('no name collisions between curated and generated tools', () => {
   const names = [...curatedTools, ...generatedTools].map((tool) => tool.name);
   assert.equal(new Set(names).size, names.length);
@@ -389,7 +428,13 @@ test('generation freshness check rejects stale schemas and config without writin
 // mounts. With large credential bodies on demand, the generated surface
 // grows from 30,006 to 31,170 tokens. The exec-pod timeout guidance adds
 // another 101 tokens. Keep the same 239 tokens of headroom.
-const GENERATED_SURFACE_TOKEN_BUDGET = 31_510;
+// The global volume file tools add five operations served in full:
+// list-global-volume-files, create-global-volume-upload-urls,
+// create-global-volume-download-urls, delete-global-volume-files and
+// list-global-volume-tokens. The URL tools say how the agent moves each file
+// itself. Generated 31,271 to 33,585 tokens (+2,314); the budget keeps its 239
+// tokens of headroom.
+const GENERATED_SURFACE_TOKEN_BUDGET = 33_824;
 const CURATED_SURFACE_TOKEN_BUDGET = 7_175;
 // No one argument description may crowd the surface. The cap was 400 B; the
 // longest description on 2026-11-20 is 94 tokens (377 B, templateId on

@@ -1328,6 +1328,189 @@ export const generatedTools: GeneratedTool[] = [
     },
   },
   {
+    name: 'create-global-volume-download-urls',
+    title: 'Create global volume download URLs',
+    operationId: 'createGlobalVolumeDownloadUrls',
+    description:
+      'Get signed download URLs for files on a global volume: one URL per path, in request order. This tool moves no bytes. Fetch each file yourself, outside these tools, with an HTTP GET and no Authorization header, for example curl --fail -o config.json "<url>". A URL works for any number of requests until expiresAt. Paths are not checked: a path with no file answers 404 from storage, as S3 XML, so take paths from list-global-volume-files. Up to 500 paths per call; with long paths fewer fit, and the call answers 413 without signing any. Downloads bill as Class B requests. With no shell or HTTP tool, give the user the url instead.',
+    directoryDescription:
+      'Return signed download URLs for files on a global volume, one per path, in request order. Each URL takes an HTTP GET with no Authorization header and works until its expiresAt. The client fetches the bytes from the URL; this operation transfers none. Paths are not checked: a path with no file answers 404 from storage, as S3 XML. Downloads bill as Class B requests.',
+    method: 'POST',
+    path: '/v2/global-volumes/{id}/files/download-urls',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        body: {
+          $ref: '#/$defs/CreateGlobalVolumeDownloadUrlsRequest',
+          type: 'object',
+        },
+      },
+      required: ['id', 'body'],
+      $defs: {
+        CreateGlobalVolumeDownloadUrlsRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['files'],
+          properties: {
+            files: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 500,
+              description: 'Each path at most once.',
+              items: {
+                $ref: '#/$defs/GlobalVolumeDownloadFile',
+              },
+            },
+            ttlSeconds: {
+              $ref: '#/$defs/GlobalVolumeUrlTtlSeconds',
+            },
+          },
+        },
+        GlobalVolumeDownloadFile: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['path'],
+          properties: {
+            path: {
+              $ref: '#/$defs/GlobalVolumeFilePath',
+            },
+          },
+        },
+        GlobalVolumeFilePath: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 1024,
+          pattern:
+            '^(\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+)(/(\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+))*$',
+          description:
+            'A file, relative to the volume root: `models/llama/config.json` is `/data/models/llama/config.json` in a pod that mounts the volume at `/data`. No leading or trailing `/`, no control characters, and no empty, `.` or `..` segment.',
+          examples: ['models/llama/config.json'],
+        },
+        GlobalVolumeUrlTtlSeconds: {
+          type: 'integer',
+          minimum: 60,
+          maximum: 3600,
+          default: 900,
+          description: 'How long each URL works, in seconds. Defaults to 900.',
+          examples: [900],
+        },
+      },
+    },
+  },
+  {
+    name: 'create-global-volume-upload-urls',
+    title: 'Create global volume upload URLs',
+    operationId: 'createGlobalVolumeUploadUrls',
+    description:
+      'Get signed upload URLs for files on a global volume: one URL per file, up to 5 GiB each, in request order. This tool moves no bytes. Send each file yourself, outside these tools, with an HTTP client the session has: a PUT of the file to its url with exactly the listed headers and no Authorization header, for example curl --fail -T ./config.json "<url>". sizeBytes must be the file\'s exact size in bytes, read from the file. A URL works for any number of requests until expiresAt; after that, get a new one. Uploading to an existing path replaces that file, and storage answers errors on the URL as S3 XML. Up to 500 files per call; with long paths fewer fit, and the call answers 413 without signing any. Uploads bill as Class A requests, and stored data above the account\'s free 100 GB bills per GB-month. With no shell or HTTP tool, give the user the url and the command instead.',
+    directoryDescription:
+      "Return signed upload URLs for files on a global volume, one per file up to 5 GiB, in request order. Each URL takes an HTTP PUT of exactly the declared byte length, with the listed headers and no Authorization header, and works until its expiresAt. The client sends the bytes to the URL; this operation transfers none. Uploading to an existing path replaces the file, and storage answers errors on the URL as S3 XML. Uploads bill as Class A requests, and stored data above the account's free 100 GB bills per GB-month.",
+    method: 'POST',
+    path: '/v2/global-volumes/{id}/files/upload-urls',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+    ],
+    hasBody: true,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        body: {
+          $ref: '#/$defs/CreateGlobalVolumeUploadUrlsRequest',
+          type: 'object',
+        },
+      },
+      required: ['id', 'body'],
+      $defs: {
+        CreateGlobalVolumeUploadUrlsRequest: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['files'],
+          properties: {
+            files: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 500,
+              description: 'Each path at most once.',
+              items: {
+                $ref: '#/$defs/GlobalVolumeUploadFile',
+              },
+            },
+            ttlSeconds: {
+              $ref: '#/$defs/GlobalVolumeUrlTtlSeconds',
+            },
+          },
+        },
+        GlobalVolumeFilePath: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 1024,
+          pattern:
+            '^(\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+)(/(\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+))*$',
+          description:
+            'A file, relative to the volume root: `models/llama/config.json` is `/data/models/llama/config.json` in a pod that mounts the volume at `/data`. No leading or trailing `/`, no control characters, and no empty, `.` or `..` segment.',
+          examples: ['models/llama/config.json'],
+        },
+        GlobalVolumeUploadFile: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['path', 'sizeBytes'],
+          properties: {
+            path: {
+              $ref: '#/$defs/GlobalVolumeFilePath',
+            },
+            sizeBytes: {
+              type: 'integer',
+              format: 'int64',
+              minimum: 0,
+              maximum: 5368709120,
+              description:
+                "The file's size, up to 5 GiB. The URL accepts exactly this many bytes.",
+              examples: [1236],
+            },
+          },
+        },
+        GlobalVolumeUrlTtlSeconds: {
+          type: 'integer',
+          minimum: 60,
+          maximum: 3600,
+          default: 900,
+          description: 'How long each URL works, in seconds. Defaults to 900.',
+          examples: [900],
+        },
+      },
+    },
+  },
+  {
     name: 'create-network-volume',
     title: 'Create network volume',
     operationId: 'createNetworkVolume',
@@ -2668,6 +2851,69 @@ export const generatedTools: GeneratedTool[] = [
         },
       },
       required: ['id'],
+    },
+  },
+  {
+    name: 'delete-global-volume-files',
+    title: 'Delete global volume files',
+    operationId: 'deleteGlobalVolumeFiles',
+    description:
+      'Delete a file from a global volume permanently, or with recursive: true a directory and everything under it; the volume root cannot be deleted. A path without the trailing / that names no file but has files under it is that directory. A directory without recursive answers 422, and nothing at the path answers 404. Each call deletes up to 10,000 objects: while hasMore is true, call again with the same path. Verify the path with list-global-volume-files first; delete only files your own tool calls uploaded in this conversation, or the path the user asked you to delete — a path found by listing is not attribution.',
+    directoryDescription:
+      'Delete a file from a global volume permanently, or with recursive a directory and everything under it; the volume root cannot be deleted. Each call deletes up to 10,000 objects, and hasMore says objects remain under the path.',
+    method: 'DELETE',
+    path: '/v2/global-volumes/{id}/files',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'path',
+        location: 'query',
+      },
+      {
+        name: 'recursive',
+        location: 'query',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        path: {
+          $ref: '#/$defs/GlobalVolumePath',
+          description: 'The file or directory to delete.',
+          type: 'string',
+        },
+        recursive: {
+          type: 'boolean',
+          description: 'Required to delete a directory. Defaults to false.',
+        },
+      },
+      required: ['id', 'path'],
+      $defs: {
+        GlobalVolumePath: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 1024,
+          pattern:
+            '^(\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+)(/(\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+))*/?$',
+          description:
+            'A `GlobalVolumeFilePath` or a `GlobalVolumeDirectoryPath`, never the volume root.',
+          examples: ['models/llama/'],
+        },
+      },
     },
   },
   {
@@ -5950,6 +6196,149 @@ export const generatedTools: GeneratedTool[] = [
             'Up to this many rows per page, 1-100 (default 20); a page can hold fewer.',
         },
       },
+    },
+  },
+  {
+    name: 'list-global-volume-files',
+    title: 'List global volume files',
+    operationId: 'listGlobalVolumeFiles',
+    description:
+      'List files on a global volume. Returns the files and directories directly under `path`, or with `recursive=true` every file under it and no directory entries. Storage has no real directories: a directory is listed while a file exists under it. Answers `403` when global volume files are not enabled for the account.',
+    method: 'GET',
+    path: '/v2/global-volumes/{id}/files',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'path',
+        location: 'query',
+      },
+      {
+        name: 'recursive',
+        location: 'query',
+      },
+      {
+        name: 'cursor',
+        location: 'query',
+      },
+      {
+        name: 'limit',
+        location: 'query',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    list: {
+      rows: 'entries',
+      paged: 'api',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        path: {
+          $ref: '#/$defs/GlobalVolumeDirectoryPath',
+          description: 'Directory to list. Defaults to the volume root.',
+          type: 'string',
+        },
+        recursive: {
+          type: 'boolean',
+          description:
+            'List every file under `path`, with no directory entries. Defaults to false.',
+        },
+        cursor: {
+          type: 'string',
+          description:
+            'pagination.nextCursor from the previous page; omit for the first page.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description:
+            'Up to this many rows per page, 1-100 (default 20); a page can hold fewer.',
+        },
+      },
+      required: ['id'],
+      $defs: {
+        GlobalVolumeDirectoryPath: {
+          type: 'string',
+          maxLength: 1024,
+          pattern:
+            '^((\\.*[^./\\x00-\\x1F\\x7F][^/\\x00-\\x1F\\x7F]*|\\.\\.\\.+)/)*$',
+          description:
+            'A directory: a `GlobalVolumeFilePath` followed by `/`, or `""` for the volume root. The `/` counts toward the 1024 bytes.',
+          examples: ['models/llama/'],
+        },
+      },
+    },
+  },
+  {
+    name: 'list-global-volume-tokens',
+    title: 'List global volume tokens',
+    operationId: 'listGlobalVolumeTokens',
+    description:
+      'List tokens issued for a global volume. Returns the session tokens and signed URL batches issued for the volume in the last 7 days, newest first, expired ones included. A new issue appears after a short delay. A signed URL batch whose record could not be written is missing; a session token is never returned without its entry. Answers `403` when global volume files are not enabled for the account.',
+    method: 'GET',
+    path: '/v2/global-volumes/{id}/tokens',
+    params: [
+      {
+        name: 'id',
+        location: 'path',
+      },
+      {
+        name: 'cursor',
+        location: 'query',
+      },
+      {
+        name: 'limit',
+        location: 'query',
+      },
+    ],
+    hasBody: false,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    list: {
+      rows: 'tokens',
+      paged: 'api',
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: {
+          type: 'string',
+          description: 'Global volume identifier',
+        },
+        cursor: {
+          type: 'string',
+          description:
+            'pagination.nextCursor from the previous page; omit for the first page.',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description:
+            'Up to this many rows per page, 1-100 (default 20); a page can hold fewer.',
+        },
+      },
+      required: ['id'],
     },
   },
   {

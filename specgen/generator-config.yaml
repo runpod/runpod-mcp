@@ -44,6 +44,10 @@ exclude:
   resendAuthenticationAttempt:
     reason: account signup flow for unauthenticated humans, not an action an
       agent takes on an existing account
+  createGlobalVolumeToken:
+    reason: returns S3 credentials (access key, secret key and session token)
+      for a whole global volume; the file tools hand out signed URLs, one per
+      file, so no storage credential reaches the model's context
 
 # operationId -> tool name overrides; default is the kebab-cased operationId.
 rename: {}
@@ -253,6 +257,41 @@ descriptions:
     get-secret first; delete only secrets your own tool calls created in this
     conversation, or the one the user asked you to delete by id — a name found
     by listing is not attribution.
+  createGlobalVolumeUploadUrls: >-
+    Get signed upload URLs for files on a global volume: one URL per file, up
+    to 5 GiB each, in request order. This tool moves no bytes. Send each file
+    yourself, outside these tools, with an HTTP client the session has: a PUT
+    of the file to its url with exactly the listed headers and no
+    Authorization header, for example curl --fail -T ./config.json "<url>".
+    sizeBytes must be the file's exact size in bytes, read from the file. A
+    URL works for any number of requests until expiresAt; after that, get a
+    new one. Uploading to an existing path replaces that file, and storage
+    answers errors on the URL as S3 XML. Up to 500 files per call; with long
+    paths fewer fit, and the call answers 413 without signing any. Uploads
+    bill as Class A requests, and stored data above the account's free 100 GB
+    bills per GB-month. With no shell or HTTP tool, give the user the url and
+    the command instead.
+  createGlobalVolumeDownloadUrls: >-
+    Get signed download URLs for files on a global volume: one URL per path,
+    in request order. This tool moves no bytes. Fetch each file yourself,
+    outside these tools, with an HTTP GET and no Authorization header, for
+    example curl --fail -o config.json "<url>". A URL works for any number of
+    requests until expiresAt. Paths are not checked: a path with no file
+    answers 404 from storage, as S3 XML, so take paths from
+    list-global-volume-files. Up to 500 paths per call; with long paths fewer
+    fit, and the call answers 413 without signing any. Downloads bill as
+    Class B requests. With no shell or HTTP tool, give the user the url
+    instead.
+  deleteGlobalVolumeFiles: >-
+    Delete a file from a global volume permanently, or with recursive: true a
+    directory and everything under it; the volume root cannot be deleted. A
+    path without the trailing / that names no file but has files under it is
+    that directory. A directory without recursive answers 422, and nothing at
+    the path answers 404. Each call deletes up to 10,000 objects: while
+    hasMore is true, call again with the same path. Verify the path with
+    list-global-volume-files first; delete only files your own tool calls
+    uploaded in this conversation, or the path the user asked you to delete —
+    a path found by listing is not attribution.
 
 # operationId -> description served only in the directory profile
 # (mcp.runpod.io/directory, src/specgen/profile.ts). App directories reject
@@ -295,6 +334,21 @@ directoryDescriptions:
     worker) or the cpu array of CPU flavor configurations. type and scaling
     are required and set the request-routing model. Workers cold-start on
     their first job, which commonly takes minutes.
+  createGlobalVolumeDownloadUrls: >-
+    Return signed download URLs for files on a global volume, one per path, in
+    request order. Each URL takes an HTTP GET with no Authorization header and
+    works until its expiresAt. The client fetches the bytes from the URL; this
+    operation transfers none. Paths are not checked: a path with no file
+    answers 404 from storage, as S3 XML. Downloads bill as Class B requests.
+  createGlobalVolumeUploadUrls: >-
+    Return signed upload URLs for files on a global volume, one per file up to
+    5 GiB, in request order. Each URL takes an HTTP PUT of exactly the declared
+    byte length, with the listed headers and no Authorization header, and
+    works until its expiresAt. The client sends the bytes to the URL; this
+    operation transfers none. Uploading to an existing path replaces the file,
+    and storage answers errors on the URL as S3 XML. Uploads bill as Class A
+    requests, and stored data above the account's free 100 GB bills per
+    GB-month.
   createPod: >-
     Create a GPU or CPU Pod. Billable from creation until it is stopped or
     terminated. GPU selection is the gpu object: gpu.id takes a GPU type id
@@ -305,6 +359,11 @@ directoryDescriptions:
     its container disk is lost.
   deleteEndpoint: >-
     Delete a Serverless endpoint permanently and immediately.
+  deleteGlobalVolumeFiles: >-
+    Delete a file from a global volume permanently, or with recursive a
+    directory and everything under it; the volume root cannot be deleted. Each
+    call deletes up to 10,000 objects, and hasMore says objects remain under
+    the path.
   deletePod: >-
     Terminate a Pod permanently. Its container disk is lost; data on an
     attached network volume is kept. Stopping a Pod instead releases its
