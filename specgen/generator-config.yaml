@@ -411,13 +411,23 @@ propertyDescriptions:
     Create-time flag: starts JupyterLab by injecting a generated
     `JUPYTER_PASSWORD` environment variable, unless the request sets one.
     Expose `8888/http` in `ports` to reach it.
+  # Mounts, NetworkMount, GlobalMount and ExternalMount: the spec points at
+  # `UpdatePodMounts`, which only update-pod carries. NetworkMount is shared
+  # with create-cluster, whose pods update-pod cannot change, so only Mounts
+  # (create-pod alone) names the update path.
   Mounts: >-
-    Storage mounts for the pod: `persistent` (size + path) excludes both
-    `network` and `global`; `network` (volumeId + path) and `global` (volumeId,
-    optional path) take one entry each and can be combined. Every entry needs
-    its full shape. On update, omit the field to leave the mounts as they are;
-    the mount kind and a volume's volumeId cannot change, and mounts cannot be
-    cleared.
+    Storage mounts for the pod: `persistent` (size + path) excludes every
+    volume kind; `network` (volumeId + path) takes up to 4 entries; `global`
+    and `external` (volumeId, optional path) take one entry each, exclude each
+    other, and combine with `network`. Each volume is listed once and mount
+    paths must not overlap. After creation, `update-pod`'s `mounts` field
+    mounts, moves or unmounts volumes.
+  NetworkMount: >-
+    Reference to a network volume. Custom paths are honored at runtime on both
+    GPU and CPU pods.
+  GlobalMount: >-
+    Reference to a global volume. Usage-billed, so it has no size.
+  ExternalMount: Reference to an external volume.
   TemplateMounts: >-
     Storage mounts for containers from this template: a single `persistent`
     mount only (`network` is rejected). On update, omitting `mounts` or
