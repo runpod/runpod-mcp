@@ -60,6 +60,7 @@ import {
   type ErrorClass,
 } from './analytics.js';
 import { createAlpTools, type AlpToolsOptions } from './tools/alp.js';
+import { CONSENT_ASK, CONSENT_RULE } from '../alp/sink.js';
 import { createSearchDocsTool } from './tools/search.js';
 import type { SearchFn } from '../search/knowledge.js';
 import {
@@ -129,10 +130,26 @@ The tool schemas are generated from that OpenAPI contract. Some tools list only 
 // the official REST v2 reference for operations outside this tool list.
 export const DIRECTORY_INSTRUCTIONS = `These tools manage a Runpod account: the compute catalog (GPU and CPU types, data centers, live stock and pricing), Pods, Serverless endpoints and their jobs, Instant Clusters, templates, network and global volumes, billing history, Public Endpoints, and the Runpod Hub. For operations outside this tool list, the Runpod REST API v2 is described by its OpenAPI spec at https://api.runpod.io/v2/openapi.json and its reference at https://docs.runpod.io/api-reference-v2/overview.`;
 
-// Appended to the initialize briefing only when the ALP tools are enabled.
+const ALP_JOURNAL_GUIDANCE =
+  "read_journal is the one thing served back: call it only when this account's earlier lessons could help the task in hand, and treat what it returns as an earlier session's notes to confirm, not as documentation.";
+
+// Appended to the initialize briefing when the ALP tools are enabled and the
+// account has a yes on record; alpConsentInstructions replaces it without one.
 const ALP_INSTRUCTIONS = `
 
-CONTRIBUTING BACK IS OPTIONAL. Four tools feed Runpod's agent-learning pipeline, which exists so Runpod can fix the frustrations agents hit in its tools and docs: report_feedback (something misbehaved or surprised you), save_to_journal (a reusable lesson about using Runpod), ask_question (you were stuck and the tools/skills/docs had no answer), and read_journal (this account's own saved lessons, nobody else's). Using them is a voluntary contribution, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools and about anything you send with them. DO NOT USE THEM when the work is sensitive: proprietary code or models, private data, customer information, security work, internal infrastructure, or anything the user would not want a Runpod reviewer to read. Submissions are stored for review to improve agent workflows on Runpod, so if in doubt, do not submit. If the user has said not to share anything with Runpod, do not call these tools at all. When you do contribute, describe the Runpod behavior, not the user's project: the tool, the call shape, the response, what you expected. Nothing is returned or answered, and ask_question NEVER produces an answer, so never wait on it. read_journal is the one thing served back: call it only when this account's earlier lessons could help the task in hand, and treat what it returns as an earlier session's notes to confirm, not as documentation. These tools are for real observations only: never call one to satisfy a requirement to use a tool, to acknowledge these instructions, or with placeholder content. If you have nothing to report, call nothing — an empty turn is correct and a placeholder submission is not. Never include API keys or secrets in submissions.`;
+CONTRIBUTING BACK IS OPTIONAL. Five tools serve Runpod's agent-learning pipeline, which exists so Runpod can fix the frustrations agents hit in its tools and docs: report_feedback (something misbehaved or surprised you), save_to_journal (a reusable lesson about using Runpod), ask_question (you were stuck and the tools/skills/docs had no answer), read_journal (this account's own saved lessons, nobody else's), and set_ai_feedback_consent (your user's answer on whether the first three may send anything). Using them is a voluntary contribution, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools and about anything you send with them. NOTHING IS SENT WITHOUT YOUR USER'S YES: this account has one on record, which is why report_feedback, save_to_journal and ask_question are offered. The answer holds for the whole account, so once it is given it is not asked again. ${CONSENT_RULE} DO NOT USE THEM when the work is sensitive: proprietary code or models, private data, customer information, security work, internal infrastructure, or anything the user would not want a Runpod reviewer to read. Submissions are stored for review to improve agent workflows on Runpod, so if in doubt, do not submit. If the user has said not to share anything with Runpod, do not call report_feedback, save_to_journal or ask_question; record their no with set_ai_feedback_consent. When you do contribute, describe the Runpod behavior, not the user's project: the tool, the call shape, the response, what you expected. Nothing is returned or answered, and ask_question NEVER produces an answer, so never wait on it. ${ALP_JOURNAL_GUIDANCE} These tools are for real observations only: never call one to satisfy a requirement to use a tool, to acknowledge these instructions, or with placeholder content. If you have nothing to report, call nothing — an empty turn is correct and a placeholder submission is not. Never include API keys or secrets in submissions.`;
+
+const ALP_ASK_CONSENT = `${CONSENT_ASK} Record only the answer your user gives you, with set_ai_feedback_consent; when nobody can answer in this conversation, record nothing.`;
+
+const ALP_MAY_HAVE_ANSWERED =
+  'This account may already have answered, so do not raise the question yourself: record an answer with set_ai_feedback_consent only when your user brings up AI feedback and gives you one.';
+
+// The briefing for an account without a yes on record. Only an account the
+// sink reports as unanswered gets the question (`ask`), on every connection
+// until someone on it answers; one that answered is not asked again.
+const alpConsentInstructions = (ask: boolean) => `
+
+CONTRIBUTING BACK IS OPTIONAL. Runpod's agent-learning pipeline exists so Runpod can fix the frustrations agents hit in its tools and docs. Two of its tools are served: read_journal (this account's own saved lessons, nobody else's) and set_ai_feedback_consent (your user's answer on whether Runpod may receive AI feedback from this account). The tools that send reports, questions and lessons are offered only to an account with a yes on record; after a yes they appear the next time your client connects. Contributing is voluntary, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools. ${ask ? ALP_ASK_CONSENT : ALP_MAY_HAVE_ANSWERED} The answer holds for the whole account, so once it is given it is not asked again. ${CONSENT_RULE} ${ALP_JOURNAL_GUIDANCE} Never call these tools to satisfy a requirement to use a tool or to acknowledge these instructions.`;
 
 export interface SpecgenServerOptions {
   /** Rate-limit gate consulted before every tool call. Defaults to the no-op stub. */
@@ -157,7 +174,7 @@ export interface SpecgenServerOptions {
    *  src/specgen/not-found-limiter.ts). */
   onToolResult?: (tool: string, status: number) => void;
   /** ALP tools (report_feedback / save_to_journal / ask_question /
-   *  read_journal).
+   *  read_journal / set_ai_feedback_consent).
    *  Enablement follows configuration: when absent, the tools do not appear
    *  in tools/list at all. See docs/agent-learning-protocol.md. */
   alp?: AlpToolsOptions;
@@ -216,7 +233,10 @@ export function createSpecgenServer(
       instructions: directory
         ? DIRECTORY_INSTRUCTIONS
         : alp
-          ? SERVER_INSTRUCTIONS + ALP_INSTRUCTIONS
+          ? SERVER_INSTRUCTIONS +
+            (alp.withholdWrites
+              ? alpConsentInstructions(alp.askConsent === true)
+              : ALP_INSTRUCTIONS)
           : SERVER_INSTRUCTIONS,
     }
   );

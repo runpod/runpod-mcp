@@ -270,6 +270,8 @@ test('ALP tools stay fail-soft: an unknown key is ignored, not rejected', async 
   );
   assert.equal(isError, false, 'ALP never returns an error result');
   assert.equal(body.error, undefined);
-  assert.equal(typeof body.recorded, 'boolean');
+  // The handler's own outcome: the ingest host does not resolve, and a request
+  // that fails in transport leaves the entry unconfirmed.
+  assert.equal(body.recorded, null);
   await client.close();
 });

@@ -202,6 +202,7 @@ export const DIRECTORY_TOOLS: Readonly<Record<string, DirectoryDecision>> = {
   save_to_journal: { include: false, reason: ALP },
   read_journal: { include: false, reason: ALP },
   ask_question: { include: false, reason: ALP },
+  set_ai_feedback_consent: { include: false, reason: ALP },
 };
 
 /** Served on the directory profile only with an explicit include. */

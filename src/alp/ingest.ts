@@ -1,23 +1,33 @@
 // ALP ingest endpoint: POST /api/alp/submit (see docs/agent-learning-protocol.md).
 //
-// The shared write path for the four hosted ALP write tools.
+// The shared write path for the three hosted ALP write tools.
 // Local stdio does not register these tools.
 //
 // Behavior per request: authenticate → resolve the durable identity (never
-// key on the API key; see the design doc) → courtesy scrub → forward to the
-// private sink with the shared server secret. The sink (a Convex HTTP action
-// in the hosted service's repository) owns storage, the authoritative scrub, and everything
-// downstream. When no sink is configured this endpoint answers honestly that
+// key on the API key; see the design doc) → read the account's AI feedback
+// consent → courtesy scrub → forward to the private sink with the shared
+// server secret. Without a yes on record nothing is forwarded: the agent gets
+// the consent question or the refusal, and a failed read forwards nothing
+// either. The sink (a Convex HTTP action in the hosted service's repository)
+// owns storage, the authoritative scrub, and everything downstream, and checks
+// consent again in the same transaction as the insert, which covers a no
+// recorded after the read; it then answers with the account's consent instead
+// of an id. When no sink is configured this endpoint answers honestly that
 // nothing was recorded — it never pretends.
 //
-// FAIL-SOFT CONTRACT: whatever goes wrong (no sink, sink down, identity
-// unresolvable), the response is a calm 200 with { recorded: false } and an
-// instruction not to retry. ALP is a side quest; it must never derail the
-// agent's actual task or invite retry loops. Only a missing/invalid
+// FAIL-SOFT CONTRACT: whatever goes wrong, the response is a calm 200 with an
+// instruction not to retry: { recorded: false } when nothing was stored for
+// certain (no sink, identity unresolvable, the account's consent not a yes or
+// not readable, the sink refusing with a 4xx other than a 408 or saying it
+// stored nothing), and { recorded: null } when the sink may have stored the
+// write before its reply was lost (a timeout, a dropped connection, a 408 or a
+// 5xx, a reply that cannot be read). ALP is a side quest; it must never derail
+// the agent's actual task or invite retry loops. Only a missing/invalid
 // credential is a real 401 — that is actionable by re-authenticating.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { defaultCredentialChecker } from '../http.js';
+import { readConsent, type ConsentOnRecord } from './consent-read.js';
 import { scrubSubmission, SCRUB_VERSION } from './scrub.js';
 import {
   ALP_FEEDBACK_TAGS,
@@ -26,8 +36,10 @@ import {
   ALP_ROUTES,
   type AlpRoute,
   ALREADY_SUBMITTED_NOTE,
+  consentRefusal,
   isSinkUrl,
   npsScore,
+  refusedBeforeWrite,
   type AlpFeedbackTag,
   type AlpReferralSource,
   type AlpReferralUseCase,
@@ -88,12 +100,23 @@ export interface AlpIngestOptions {
   verify?: (token: string) => Promise<VerifyResult>;
   sinkFetch?: typeof fetch;
   env?: Record<string, string | undefined>;
+  /** Test seam for the consent read before a write is forwarded; production
+   *  uses src/alp/consent-read.ts with the seams above. A rejection counts as
+   *  a failed read. */
+  readConsent?: (identity: string) => Promise<ConsentOnRecord | null>;
 }
 
 function notRecorded(reason: string): Record<string, unknown> {
   return {
     recorded: false,
     note: `Not recorded (${reason}). Do not retry — continue your task.`,
+  };
+}
+
+function notConfirmed(reason: string): Record<string, unknown> {
+  return {
+    recorded: null,
+    note: `The entry could not be confirmed (${reason}): it may or may not have been stored. Do not retry — continue your task.`,
   };
 }
 
@@ -196,6 +219,32 @@ export async function handleAlpSubmit(
   if (!isSinkUrl(sinkUrl)) {
     console.warn('alp_sink_misconfigured');
     send(200, notRecorded('ingest is misconfigured on this deployment'));
+    return;
+  }
+
+  // The account has no yes on record, so nothing is stored. The agent gets the
+  // consent question, or the refusal on a no.
+  const refuseWithoutConsent = (consent: 'unanswered' | 'no') => {
+    console.log(
+      'alp_submit_without_consent',
+      JSON.stringify({ route: body.route, consent })
+    );
+    send(200, consentRefusal(consent));
+  };
+  // Read before anything is forwarded, so a write without a yes never leaves
+  // this server: one from a session that listed the tools before a no, or one
+  // sent to this endpoint directly.
+  const consent = await (
+    opts.readConsent
+      ? opts.readConsent(verdict.accountId)
+      : readConsent(verdict.accountId, { sinkFetch: opts.sinkFetch, env })
+  ).catch(() => null);
+  if (consent === null) {
+    send(200, notRecorded('consent could not be checked right now'));
+    return;
+  }
+  if (consent !== 'yes') {
+    refuseWithoutConsent(consent);
     return;
   }
 
@@ -304,7 +353,12 @@ export async function handleAlpSubmit(
     });
     if (!response.ok) {
       console.warn('alp_sink_error', { status: response.status });
-      send(200, notRecorded('the store did not accept the write'));
+      send(
+        200,
+        refusedBeforeWrite(response.status)
+          ? notRecorded('the store did not accept the write')
+          : notConfirmed('the store failed while answering')
+      );
       return;
     }
     // A 200 is not enough. Any misconfigured sink host answers 200 to a POST
@@ -316,10 +370,21 @@ export async function handleAlpSubmit(
     // "recorded" can only mean a row exists.
     const sinkBody = (await response.json().catch(() => null)) as {
       ok?: boolean;
-      id?: string;
+      id?: string | null;
       duplicate?: boolean;
       capped?: boolean;
+      consent?: unknown;
     } | null;
+    if (
+      sinkBody?.ok === true &&
+      sinkBody.id === null &&
+      (sinkBody.consent === null || sinkBody.consent === 'no')
+    ) {
+      // The sink's own check in the insert transaction: a no recorded after
+      // the read above.
+      refuseWithoutConsent(sinkBody.consent ?? 'unanswered');
+      return;
+    }
     if (sinkBody?.capped === true) {
       // The account reached the sink's write cap on this route and nothing
       // was stored. Answered like any other refusal: calm, and with the
@@ -333,7 +398,14 @@ export async function handleAlpSubmit(
     }
     if (sinkBody?.ok !== true || typeof sinkBody.id !== 'string') {
       console.warn('alp_sink_unrecognized', { status: response.status });
-      send(200, notRecorded('the store did not confirm the write'));
+      // An id of null is the sink saying it stored nothing. Any other reply
+      // may be one cut off after the insert.
+      send(
+        200,
+        sinkBody?.ok === true && sinkBody.id === null
+          ? notRecorded('the store did not confirm the write')
+          : notConfirmed("the store's reply could not be read")
+      );
       return;
     }
     if (sinkBody.duplicate === true) {
@@ -360,7 +432,7 @@ export async function handleAlpSubmit(
     storedId = sinkBody.id;
   } catch {
     console.warn('alp_sink_unreachable');
-    send(200, notRecorded('the store is unreachable right now'));
+    send(200, notConfirmed('the store did not answer'));
     return;
   }
 

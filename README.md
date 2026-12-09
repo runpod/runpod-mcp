@@ -110,7 +110,9 @@ To join a call to your own request log, send `X-Trace-ID: <id>` to the hosted se
 
 ### AI feedback
 
-The hosted server also offers your agent four optional AI feedback tools: `report_feedback` (a Runpod tool or doc misbehaved or surprised it), `ask_question` (it was stuck and the tools and docs had no answer; no answer comes back), `save_to_journal` (a lesson about using Runpod, private to your account) and `read_journal` (reads your account's saved lessons back). The briefing the server gives your agent says these tools are optional, that it may tell you about them, and that it should not use them for sensitive work or when you have said not to share anything with Runpod. Runpod reviews what is sent to improve its tools and docs, and journal entries are not shown to other accounts. To turn AI feedback off, send the header `X-Runpod-Analytics: off`: the server then neither lists these tools nor describes them in its briefing, and a call to one fails as an unknown tool. Running locally, the server never offers them.
+The hosted server can also offer your agent four optional AI feedback tools: `report_feedback` (a Runpod tool or doc misbehaved or surprised it), `ask_question` (it was stuck and the tools and docs had no answer; no answer comes back), `save_to_journal` (a lesson about using Runpod, private to your account) and `read_journal` (reads your account's saved lessons back). Once your account has said yes, the briefing the server gives your agent says these tools are optional, that it may tell you about them, and that it should not use them for sensitive work or when you have said not to share anything with Runpod.
+
+Nothing is stored until your account has said yes, and until then the server does not offer `report_feedback`, `ask_question` or `save_to_journal`. While your account has not answered, the server gives your agent a question it can put to you. The question says what each item carries: what it is about and, when your agent includes them, one sentence on what the agent was trying to do and which model it runs on. Runpod also stores your account and the name and version of the client that sent the item. Your agent records your answer with a fifth tool, `set_ai_feedback_consent`, and the hosted server keeps it for your account, so once your account has answered, you are not asked again in any session or by any key. After a yes, the three tools appear the next time your client connects. You can withdraw a yes at any time by telling your agent no, and from then on nothing is stored. A no from anyone on the account stops AI feedback for the whole account, and a later yes does not undo it. Runpod reviews what is sent to improve its tools and docs, and journal entries are not shown to other accounts. To turn AI feedback off, send the header `X-Runpod-Analytics: off`: the server then neither lists these tools nor describes them in its briefing, and a call to one fails as an unknown tool. Running locally, the server never offers them.
 
 ## Run locally with `npx`
 
@@ -231,10 +233,12 @@ also no longer re-exports the legacy `registerTools` or `ToolContext`.
 An HTTP host that serves the directory profile can import `DIRECTORY_PATH`
 and `profileForPath` from `@runpod/mcp-server/profile`.
 
-The hosted service's own surface (the MCP request handler, the ALP submit and
-journal handlers and the knowledge search route) is `@runpod/mcp-server/hosted`.
-The ALP contract the Convex sink shares (route names, the once-per-account
-rule and the scrubber) is `@runpod/mcp-server/alp`, kept free of the HTTP
-handler so a Convex function can bundle it. The hosted deployment itself (the
-Vercel entry point, the OAuth routes and the Convex functions) is maintained
-outside this repository.
+The hosted service's own surface (the MCP request handler, the ALP submit,
+journal and consent handlers and the knowledge search route) is
+`@runpod/mcp-server/hosted`.
+The ALP contract the Convex sink shares (route names, the AI feedback consent
+answers and the scrubber, plus legacy constants of the removed referral and
+NPS asks) is `@runpod/mcp-server/alp`, kept free of the HTTP handler so a
+Convex function can bundle it. The hosted deployment itself (the Vercel entry
+point, the OAuth routes and the Convex functions) is maintained outside this
+repository.

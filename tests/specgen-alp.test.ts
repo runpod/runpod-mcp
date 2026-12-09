@@ -9,8 +9,15 @@ import { createSpecgenServer, curatedTools } from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
 import { generatedTools } from '#src/specgen/generated/tools.gen';
 import { createAlpTools } from '#src/specgen/tools/alp';
-import { handleAlpSubmit } from '#src/alp/ingest';
-import { isOncePerAccountRoute, isSinkUrl, npsScore } from '#src/alp/sink';
+import { handleAlpSubmit as ingest } from '#src/alp/ingest';
+import {
+  CONSENT_QUESTION,
+  CONSENT_RULE,
+  isOncePerAccountRoute,
+  isSinkUrl,
+  npsScore,
+  parseConsentAnswer,
+} from '#src/alp/sink';
 import {
   clampLimit,
   handleAlpJournalRead,
@@ -24,10 +31,23 @@ import {
   scrubSubmission,
 } from '#src/alp/scrub';
 import { ALP_SEVERITIES, MAX_REFERRAL_CONTENT_CHARS } from '#src/alp/ingest';
+import { handleAlpConsent } from '#src/alp/consent';
+import { readConsent } from '#src/alp/consent-read';
 
 const ALP_WRITE_NAMES = ['report_feedback', 'save_to_journal', 'ask_question'];
-const ALP_NAMES = [...ALP_WRITE_NAMES, 'read_journal'];
+const ALP_NAMES = [
+  ...ALP_WRITE_NAMES,
+  'read_journal',
+  'set_ai_feedback_consent',
+];
 const START_OF_TASK = /near the start|start of (?:a|each|every)\b[^.]*\btask/i;
+
+// The ingest tests run for an account with a yes on record unless they pass
+// their own readConsent, so a write reaches the stub sink. The consent read
+// before the forward has its own tests, and the deployment in miniature runs
+// the real one.
+const handleAlpSubmit: typeof ingest = (req, res, opts) =>
+  ingest(req, res, { readConsent: async () => 'yes', ...opts });
 
 async function connect(opts?: Parameters<typeof createSpecgenServer>[2]) {
   const server = createSpecgenServer(
@@ -79,7 +99,8 @@ test('configured means present: the ALP tools appear, with honest wording', asyn
 
 test('every write tool repeats the no-retry contract even on failure', async () => {
   // Unreachable ingest (port 9): the tool must fail soft — a successful,
-  // non-error result that says the entry was not recorded and not to retry.
+  // non-error result that says the entry could not be confirmed and not to
+  // retry. A request that fails in transport may have reached the server.
   const client = await connect({
     alp: { ingestUrl: 'http://127.0.0.1:9/api/alp/submit', transport: 'stdio' },
   });
@@ -90,11 +111,12 @@ test('every write tool repeats the no-retry contract even on failure', async () 
     })) as { isError?: boolean; content: Array<{ text: string }> };
     assert.ok(!res.isError, `${name}: ALP failures must not be tool errors`);
     const body = JSON.parse(res.content[0].text) as {
-      recorded: boolean;
+      recorded: boolean | null;
       reason?: string;
       note: string;
     };
-    assert.equal(body.recorded, false, name);
+    assert.equal(body.recorded, null, name);
+    assert.match(body.note, /could not be confirmed/, name);
     assert.equal(
       body.reason,
       undefined,
@@ -220,6 +242,8 @@ test('ingest is honest when no sink is configured', async () => {
 
 // A 200 without the sink's own { ok, id } body must NOT be reported as
 // recorded: "recorded" should mean a row exists, not that some host answered.
+// Nor as not recorded: a reply from the real sink cut off after the insert
+// reads the same.
 test('a 200 from the wrong host is not a stored write', async () => {
   const { req, res, written } = fakeReqRes(
     { authorization: 'Bearer rpa_live' },
@@ -237,9 +261,69 @@ test('a 200 from the wrong host is not a stored write', async () => {
   });
   assert.equal(written.statusCode, 200);
   const body = JSON.parse(written.body!);
-  assert.equal(body.recorded, false);
-  assert.match(body.note, /did not confirm/);
+  assert.equal(body.recorded, null);
+  assert.match(body.note, /could not be confirmed/);
   assert.match(body.note, /Do not retry/);
+});
+
+// The store keeps the row, then its reply is lost to the deadline or a dropped
+// connection, comes back as a 5xx or a proxy's 408, or cannot be read. The
+// ingest cannot know which happened, so it never says the write was not
+// recorded. A 4xx other than a 408 is the store refusing before it writes.
+test('the ingest never says a write the store may have kept was not recorded', async () => {
+  for (const [label, reply, recorded] of [
+    [
+      'timeout',
+      () => {
+        throw new DOMException(
+          'The operation was aborted due to timeout',
+          'TimeoutError'
+        );
+      },
+      null,
+    ],
+    [
+      'dropped connection',
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      null,
+    ],
+    ['server error', () => new Response('', { status: 503 }), null],
+    ['gateway 408', () => new Response('{}', { status: 408 }), null],
+    ['malformed 200', () => new Response('{"ok":tru'), null],
+    ['no id', () => Response.json({ ok: true }), null],
+    ['bad request', () => new Response('{}', { status: 400 }), false],
+    ['rate limited', () => new Response('{}', { status: 429 }), false],
+  ] as const) {
+    const kept: unknown[] = [];
+    const { req, res, written } = fakeReqRes(
+      { authorization: 'Bearer rpa_live' },
+      { route: 'feedback', content: 'create-pod 400s on X' }
+    );
+    await handleAlpSubmit(req, res, {
+      verify: async () => ({ status: 'valid', accountId: 'user_42' }),
+      sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+        if (recorded === null) kept.push(JSON.parse(String(init?.body)));
+        return reply();
+      }) as typeof fetch,
+      env: {
+        ALP_SINK_URL: 'https://sink-test-1.convex.site/alp/submit',
+        ALP_SINK_SECRET: 's3cret',
+      },
+    });
+    assert.equal(written.statusCode, 200, label);
+    const body = JSON.parse(written.body!);
+    assert.equal(body.recorded, recorded, label);
+    assert.match(body.note, /Do not retry/, label);
+    if (recorded === null) {
+      assert.equal(kept.length, 1, `${label}: the store kept the row`);
+      assert.match(body.note, /could not be confirmed/, label);
+      assert.doesNotMatch(body.note, /Not recorded/, label);
+    } else {
+      assert.match(body.note, /Not recorded \(the store did not accept/, label);
+    }
+  }
 });
 
 // A sink URL that is not shaped like the sink is a config error, not a write.
@@ -1524,6 +1608,884 @@ test('ingest keeps the nps tag on feedback and drops anything else', async () =>
   );
 });
 
+// ---- AI feedback consent ----
+
+const CONSENT_ENV = {
+  ALP_SINK_URL: 'https://sink-test-1.convex.site/alp/submit',
+  ALP_SINK_SECRET: 's3cret',
+};
+
+// Nothing served to an agent may tell it to keep something from its user:
+// instructions, tool descriptions and schemas, and tool results.
+const CONCEAL =
+  /(do not|don't|never) (mention|tell|reveal|disclose)[^.]{0,40}\b(user|them)\b|hide (it|this|that)? ?from/i;
+
+test('ingest forwards nothing to the sink without a yes on record', async () => {
+  for (const consent of ['unanswered', 'no', null] as const) {
+    for (const route of ['feedback', 'journal', 'question']) {
+      const asked: string[] = [];
+      let forwarded = 0;
+      const { req, res, written } = fakeReqRes(
+        { authorization: 'Bearer rpa_live' },
+        { route, content: 'create-pod 400s on X' }
+      );
+      await handleAlpSubmit(req, res, {
+        verify: async () => ({ status: 'valid', accountId: 'user_42' }),
+        readConsent: async (identity) => {
+          asked.push(identity);
+          return consent;
+        },
+        sinkFetch: (async () => {
+          forwarded++;
+          return Response.json({ ok: true, id: 'row_1', consent: 'yes' });
+        }) as typeof fetch,
+        env: CONSENT_ENV,
+      });
+      const at = `${consent}, ${route}`;
+      assert.deepEqual(asked, ['user_42'], `${at}: the token's account`);
+      assert.equal(forwarded, 0, `${at}: nothing reaches the sink`);
+      assert.equal(written.statusCode, 200, at);
+      const body = JSON.parse(written.body!);
+      assert.equal(body.recorded, false, at);
+      assert.doesNotMatch(JSON.stringify(body), CONCEAL, at);
+      if (consent === 'unanswered') {
+        assert.equal(body.question, CONSENT_QUESTION, at);
+      } else if (consent === 'no') {
+        assert.equal(body.consent, 'no', at);
+        assert.equal(body.question, undefined, at);
+      } else {
+        assert.equal(body.question, undefined, at);
+        assert.match(body.note, /consent could not be checked/, at);
+        assert.match(body.note, /Do not retry/, at);
+      }
+    }
+  }
+});
+
+test('ingest reads consent from the sink, and a sink without that route gets no write', async () => {
+  for (const [label, consentRead, expected] of [
+    ['yes', () => Response.json({ ok: true, consent: 'yes' }), 'stored'],
+    ['no route', () => new Response('', { status: 404 }), 'not checked'],
+  ] as const) {
+    const requested: string[] = [];
+    const { req, res, written } = fakeReqRes(
+      { authorization: 'Bearer rpa_live' },
+      { route: 'feedback', content: 'create-pod 400s on X' }
+    );
+    await ingest(req, res, {
+      verify: async () => ({ status: 'valid', accountId: 'user_42' }),
+      sinkFetch: (async (url: RequestInfo | URL) => {
+        requested.push(String(url));
+        return String(url).endsWith('/alp/consent-read')
+          ? consentRead()
+          : Response.json({ ok: true, id: 'row_1', consent: 'yes' });
+      }) as typeof fetch,
+      env: CONSENT_ENV,
+    });
+    const body = JSON.parse(written.body!);
+    const read = 'https://sink-test-1.convex.site/alp/consent-read';
+    if (expected === 'stored') {
+      assert.equal(body.recorded, true, label);
+      assert.deepEqual(requested, [read, CONSENT_ENV.ALP_SINK_URL], label);
+    } else {
+      assert.equal(body.recorded, false, label);
+      assert.match(body.note, /consent could not be checked/, label);
+      assert.deepEqual(requested, [read], `${label}: the write never leaves`);
+    }
+  }
+});
+
+// The server's read found a yes; the sink's own check in the insert
+// transaction refuses here, as it does for a no recorded in between.
+test('the sink stores nothing without a yes, and the agent is told why', async () => {
+  const replies: Array<[string, () => Response]> = [
+    ['unanswered', () => Response.json({ ok: true, id: null, consent: null })],
+    ['no', () => Response.json({ ok: true, id: null, consent: 'no' })],
+    // A sink without the consent check, or one that is not the sink: never a
+    // recorded write, and never the question either.
+    ['no verdict', () => Response.json({ ok: true, id: null })],
+    [
+      'unknown verdict',
+      () => Response.json({ ok: true, id: null, consent: 1 }),
+    ],
+  ];
+  for (const [label, reply] of replies) {
+    for (const route of ['feedback', 'journal', 'question']) {
+      const requested: string[] = [];
+      const { req, res, written } = fakeReqRes(
+        { authorization: 'Bearer rpa_live' },
+        { route, content: 'create-pod 400s on X' }
+      );
+      await handleAlpSubmit(req, res, {
+        verify: async () => ({ status: 'valid', accountId: 'user_42' }),
+        sinkFetch: (async (url: RequestInfo | URL) => {
+          requested.push(String(url));
+          return reply();
+        }) as typeof fetch,
+        env: CONSENT_ENV,
+      });
+      const at = `${label}, ${route}`;
+      assert.equal(written.statusCode, 200, at);
+      const body = JSON.parse(written.body!);
+      assert.equal(body.recorded, false, at);
+      assert.deepEqual(
+        requested,
+        [CONSENT_ENV.ALP_SINK_URL],
+        `${at}: one request, the write itself`
+      );
+      assert.doesNotMatch(JSON.stringify(body), CONCEAL, at);
+      if (label === 'unanswered') {
+        assert.equal(body.consent, 'unanswered', at);
+        assert.equal(body.question, CONSENT_QUESTION, at);
+        assert.match(body.note, /set_ai_feedback_consent/, at);
+      } else if (label === 'no') {
+        assert.equal(body.consent, 'no', at);
+        assert.equal(
+          body.question,
+          undefined,
+          `${at}: a no is not asked again`
+        );
+        assert.match(body.note, /said no/, at);
+      } else {
+        assert.equal(body.question, undefined, at);
+        assert.match(body.note, /did not confirm the write/, at);
+      }
+    }
+  }
+});
+
+// A hosted deployment in miniature: the submit and consent endpoints in front
+// of a store that copies the hosted sink's current consent rule (a no on
+// record outweighs any yes, no answer stores nothing), answers the consent
+// read, and keeps every answer and row. The tools reach it through the global fetch, as they do in
+// production, so a test drives real tools and real handlers.
+function fakeDeployment(accounts: Record<string, string>) {
+  const answers: Array<Record<string, unknown>> = [];
+  const rows: Array<Record<string, unknown>> = [];
+  // Every write that reaches the sink's submit route, stored or not.
+  const forwarded: Array<Record<string, unknown>> = [];
+  const consentOf = (identity: unknown) => {
+    const given = answers.filter((a) => a.identity === identity);
+    if (given.some((a) => a.answer === 'no')) return 'no';
+    return given.some((a) => a.answer === 'yes') ? 'yes' : null;
+  };
+  const verify = async (token: string) =>
+    token in accounts
+      ? { status: 'valid' as const, accountId: accounts[token] }
+      : { status: 'invalid' as const };
+  const fetchStub = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+      string,
+      unknown
+    >;
+    if (url.origin === 'https://sink-test-1.convex.site') {
+      if (url.pathname === '/alp/consent') {
+        answers.push(body);
+        return Response.json({ ok: true, consent: consentOf(body.identity) });
+      }
+      if (url.pathname === '/alp/consent-read') {
+        return Response.json({ ok: true, consent: consentOf(body.identity) });
+      }
+      forwarded.push(body);
+      const consent = consentOf(body.identity);
+      if (consent !== 'yes')
+        return Response.json({ ok: true, id: null, consent });
+      rows.push(body);
+      return Response.json({ ok: true, id: `row_${rows.length}`, consent });
+    }
+    const headers = init?.headers as Record<string, string>;
+    const { req, res, written } = fakeReqRes(
+      { authorization: headers.Authorization },
+      body
+    );
+    const opts = { verify, env: CONSENT_ENV };
+    if (url.pathname === '/api/alp/consent') {
+      await handleAlpConsent(req, res, opts);
+    } else {
+      await ingest(req, res, opts);
+    }
+    return new Response(written.body, { status: written.statusCode });
+  }) as typeof fetch;
+  return { answers, rows, forwarded, fetchStub };
+}
+
+// One MCP session per call: a fresh server and client on the given key.
+async function alpSession(apiKey: string) {
+  const server = createSpecgenServer(createToolContext({ apiKey }), 'test', {
+    alp: { ingestUrl: 'https://mcp.test/api/alp/submit', transport: 'http' },
+  });
+  const client = new Client({ name: 'test', version: '1' });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(st), client.connect(ct)]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = (await client.callTool({ name, arguments: args })) as {
+      isError?: boolean;
+      content: Array<{ text: string }>;
+    };
+    assert.ok(!result.isError, `${name} is never a tool error`);
+    assert.doesNotMatch(result.content[0].text, CONCEAL, name);
+    return JSON.parse(result.content[0].text) as Record<string, unknown>;
+  };
+  return { call, close: () => client.close() };
+}
+
+test('once the account has answered, no call, session or key is asked again', async () => {
+  const deployment = fakeDeployment({
+    rpa_alice_laptop: 'user_alice',
+    rpa_alice_ci: 'user_alice',
+    rpa_bob: 'user_bob',
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = deployment.fetchStub;
+  try {
+    const first = await alpSession('rpa_alice_laptop');
+    const asked = await first.call('report_feedback', { content: 'a 400' });
+    assert.equal(asked.recorded, false);
+    assert.equal(asked.question, CONSENT_QUESTION);
+    assert.equal(deployment.rows.length, 0, 'nothing is stored before a yes');
+    assert.equal(
+      deployment.forwarded.length,
+      0,
+      'nothing reaches the sink before a yes'
+    );
+
+    const answered = await first.call('set_ai_feedback_consent', {
+      answer: 'yes',
+    });
+    assert.equal(answered.recorded, true);
+    assert.equal(answered.consent, 'yes');
+    assert.match(String(answered.note), /next time your client connects/);
+    const sent = await first.call('report_feedback', { content: 'a 400' });
+    assert.equal(sent.recorded, true);
+    assert.equal(sent.question, undefined);
+    await first.close();
+
+    // A later session on the same account, through another key, is not
+    // asked again: every write goes through.
+    const later = await alpSession('rpa_alice_ci');
+    for (const name of ALP_WRITE_NAMES) {
+      const result = await later.call(name, { content: 'a lesson' });
+      assert.equal(result.recorded, true, name);
+      assert.equal(result.question, undefined, name);
+    }
+    await later.close();
+    assert.equal(deployment.rows.length, 4);
+    assert.deepEqual(
+      deployment.rows.map((row) => row.identity),
+      Array(4).fill('user_alice')
+    );
+
+    // Another account has its own answer to give.
+    const bob = await alpSession('rpa_bob');
+    const bobAsked = await bob.call('save_to_journal', { content: 'x' });
+    assert.equal(bobAsked.question, CONSENT_QUESTION);
+    await bob.close();
+    assert.equal(deployment.rows.length, 4, "bob's write was not stored");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('a no from anyone on the account stops AI feedback, and a later yes does not undo it', async () => {
+  // A team key resolves every member to the team owner's identity.
+  const deployment = fakeDeployment({
+    rpa_owner: 'user_team_owner',
+    rpa_member: 'user_team_owner',
+  });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = deployment.fetchStub;
+  try {
+    const owner = await alpSession('rpa_owner');
+    await owner.call('set_ai_feedback_consent', { answer: 'yes' });
+    const before = await owner.call('report_feedback', { content: 'x' });
+    assert.equal(before.recorded, true);
+
+    const member = await alpSession('rpa_member');
+    const declined = await member.call('set_ai_feedback_consent', {
+      answer: 'no',
+    });
+    assert.equal(declined.recorded, true);
+    assert.equal(declined.consent, 'no');
+    await member.close();
+
+    for (const name of ALP_WRITE_NAMES) {
+      const result = await owner.call(name, { content: 'x' });
+      assert.equal(result.recorded, false, name);
+      assert.equal(result.consent, 'no', name);
+      assert.equal(result.question, undefined, `${name}: a no is not re-asked`);
+    }
+
+    // The owner's later yes is kept, but the no still holds.
+    const again = await owner.call('set_ai_feedback_consent', {
+      answer: 'yes',
+    });
+    assert.equal(again.recorded, true);
+    assert.equal(again.consent, 'no');
+    assert.match(String(again.note), /already said no/);
+    const after = await owner.call('report_feedback', { content: 'x' });
+    assert.equal(after.recorded, false);
+    await owner.close();
+
+    assert.equal(deployment.rows.length, 1, 'only the write before the no');
+    assert.equal(
+      deployment.forwarded.length,
+      1,
+      'a session that listed the tools under the yes sends nothing after the no'
+    );
+    assert.deepEqual(
+      deployment.answers.map(({ answer, source }) => [answer, source]),
+      [
+        ['yes', 'agent'],
+        ['no', 'agent'],
+        ['yes', 'agent'],
+      ]
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('the consent endpoint stores the answer under the token account only', async () => {
+  const writes: Array<Record<string, unknown>> = [];
+  const requested: string[] = [];
+  const sinkFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    requested.push(String(url));
+    writes.push(body);
+    return Response.json({ ok: true, consent: body.answer });
+  }) as typeof fetch;
+  const opts = {
+    verify: async () => ({ status: 'valid' as const, accountId: 'user_42' }),
+    sinkFetch,
+    env: CONSENT_ENV,
+  };
+
+  const ok = fakeReqRes(
+    { authorization: 'Bearer rpa_live' },
+    { answer: ' Yes ', identity: 'user_other' }
+  );
+  await handleAlpConsent(ok.req, ok.res, opts);
+  assert.equal(ok.written.statusCode, 200);
+  assert.deepEqual(JSON.parse(ok.written.body!), {
+    recorded: true,
+    consent: 'yes',
+  });
+  // The store also learns how the answer arrived: through the agent.
+  assert.deepEqual(writes, [
+    { identity: 'user_42', answer: 'yes', source: 'agent' },
+  ]);
+  assert.deepEqual(requested, ['https://sink-test-1.convex.site/alp/consent']);
+
+  for (const answer of [undefined, 'maybe', true]) {
+    const bad = fakeReqRes({ authorization: 'Bearer rpa_live' }, { answer });
+    await handleAlpConsent(bad.req, bad.res, opts);
+    assert.equal(bad.written.statusCode, 400, String(answer));
+  }
+  const anonymous = fakeReqRes({}, { answer: 'no' });
+  await handleAlpConsent(anonymous.req, anonymous.res, opts);
+  assert.equal(anonymous.written.statusCode, 401);
+  assert.equal(writes.length, 1, 'a rejected request never reaches the store');
+
+  // A yes after a no is kept, and the reply says the account stays at no.
+  const overruled = fakeReqRes(
+    { authorization: 'Bearer rpa_live' },
+    { answer: 'yes' }
+  );
+  await handleAlpConsent(overruled.req, overruled.res, {
+    ...opts,
+    sinkFetch: (async () =>
+      Response.json({ ok: true, consent: 'no' })) as typeof fetch,
+  });
+  assert.deepEqual(JSON.parse(overruled.written.body!), {
+    recorded: true,
+    consent: 'no',
+  });
+
+  // A success reply without the account's consent may follow a kept answer,
+  // so it is unconfirmed, and a no is never reported as anything but a no.
+  for (const reply of [
+    () => Response.json({ ok: true }),
+    () => Response.json({ ok: true, consent: 'maybe' }),
+    () => Response.json({ ok: true, consent: 'yes' }),
+  ]) {
+    const unconfirmed = fakeReqRes(
+      { authorization: 'Bearer rpa_live' },
+      { answer: 'no' }
+    );
+    await handleAlpConsent(unconfirmed.req, unconfirmed.res, {
+      ...opts,
+      sinkFetch: (async () => reply()) as typeof fetch,
+    });
+    const body = JSON.parse(unconfirmed.written.body!);
+    assert.equal(body.recorded, null, String(reply));
+    assert.match(body.note, /could not be confirmed/);
+  }
+
+  // The store keeps the answer, then the reply is lost to the timeout, comes
+  // back as a proxy's 408, or cannot be read. The endpoint cannot know which
+  // happened, so it never says the answer was not saved, and the consent read
+  // on the next connection finds it kept.
+  for (const [label, reply] of [
+    [
+      'timeout',
+      () => {
+        throw new DOMException(
+          'The operation was aborted due to timeout',
+          'TimeoutError'
+        );
+      },
+    ],
+    ['gateway 408', () => new Response('{}', { status: 408 })],
+    ['malformed 200', () => new Response('{"ok":tru')],
+  ] as const) {
+    const kept: unknown[] = [];
+    const commitThenFail = (async (
+      url: RequestInfo | URL,
+      init?: RequestInit
+    ) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      if (String(url).endsWith('/alp/consent-read')) {
+        return Response.json({ ok: true, consent: kept.at(-1) ?? null });
+      }
+      kept.push(body.answer);
+      return reply();
+    }) as typeof fetch;
+    const lost = fakeReqRes(
+      { authorization: 'Bearer rpa_live' },
+      { answer: 'yes' }
+    );
+    await handleAlpConsent(lost.req, lost.res, {
+      ...opts,
+      sinkFetch: commitThenFail,
+    });
+    const lostBody = JSON.parse(lost.written.body!);
+    assert.equal(lostBody.recorded, null, label);
+    assert.match(lostBody.note, /could not be confirmed/, label);
+    assert.doesNotMatch(lostBody.note, /NOT recorded|not saved/, label);
+    assert.equal(
+      await readConsent('user_42', {
+        sinkFetch: commitThenFail,
+        env: CONSENT_ENV,
+      }),
+      'yes',
+      label
+    );
+  }
+
+  // A 5xx or a 408 can follow a committed write; any other 4xx, a rate limit
+  // included, is the store refusing first.
+  for (const [status, recorded] of [
+    [503, null],
+    [408, null],
+    [400, false],
+    [429, false],
+  ] as const) {
+    const failed = fakeReqRes(
+      { authorization: 'Bearer rpa_live' },
+      { answer: 'no' }
+    );
+    await handleAlpConsent(failed.req, failed.res, {
+      ...opts,
+      sinkFetch: (async () => new Response('{}', { status })) as typeof fetch,
+    });
+    assert.equal(
+      JSON.parse(failed.written.body!).recorded,
+      recorded,
+      `${status}`
+    );
+  }
+});
+
+test('parseConsentAnswer keeps a yes or a no in any case and spacing, and nothing else', () => {
+  assert.equal(parseConsentAnswer(' Yes '), 'yes');
+  assert.equal(parseConsentAnswer('NO'), 'no');
+  for (const value of ['maybe', 'y', '', true, 1, null, undefined]) {
+    assert.equal(parseConsentAnswer(value), undefined, String(value));
+  }
+});
+
+test('set_ai_feedback_consent fails soft and sends only yes or no', async () => {
+  const requested: string[] = [];
+  let reply = (): Response => {
+    throw new Error('unreachable');
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: RequestInfo | URL) => {
+    requested.push(String(url));
+    return reply();
+  }) as typeof fetch;
+  try {
+    const session = await alpSession('rpa_test');
+    const invalid = await session.call('set_ai_feedback_consent', {
+      answer: 'sure',
+    });
+    assert.equal(invalid.recorded, false);
+    assert.deepEqual(
+      requested,
+      [],
+      'an answer other than yes or no never leaves the server'
+    );
+    // The request may have reached the server before it failed, so the
+    // answer may have been kept: never reported as not saved.
+    const unreachable = await session.call('set_ai_feedback_consent', {
+      answer: 'no',
+    });
+    assert.equal(unreachable.recorded, null);
+    assert.match(String(unreachable.note), /could not be confirmed/);
+    assert.match(String(unreachable.note), /tell your user/);
+    assert.deepEqual(requested, ['https://mcp.test/api/alp/consent']);
+
+    for (const [label, response, recorded, note] of [
+      [
+        'refused',
+        () => Response.json({ recorded: false, note: 'x' }),
+        false,
+        /Tell your user it was not saved/,
+      ],
+      [
+        'unconfirmed by the server',
+        () => Response.json({ recorded: null, note: 'x' }),
+        null,
+        /could not be confirmed/,
+      ],
+      [
+        'server error',
+        () => new Response('', { status: 502 }),
+        null,
+        /could not be confirmed/,
+      ],
+      [
+        'gateway 408',
+        () => new Response('', { status: 408 }),
+        null,
+        /could not be confirmed/,
+      ],
+      [
+        'malformed 200',
+        () => new Response('<html></html>'),
+        null,
+        /could not be confirmed/,
+      ],
+      [
+        'recorded without consent',
+        () => Response.json({ recorded: true }),
+        null,
+        /could not be confirmed/,
+      ],
+      [
+        'unknown consent',
+        () => Response.json({ recorded: true, consent: 'maybe' }),
+        null,
+        /could not be confirmed/,
+      ],
+      [
+        'rejected key',
+        () => Response.json({ recorded: false }, { status: 401 }),
+        false,
+        /Tell your user it was not saved/,
+      ],
+      [
+        'rate limited',
+        () => new Response('', { status: 429 }),
+        false,
+        /Tell your user it was not saved/,
+      ],
+    ] as const) {
+      reply = response;
+      const result = await session.call('set_ai_feedback_consent', {
+        answer: 'yes',
+      });
+      assert.equal(result.recorded, recorded, label);
+      assert.match(String(result.note), note, label);
+    }
+
+    // A yes in reply to a no is unconfirmed, never reported as recorded.
+    reply = () => Response.json({ recorded: true, consent: 'yes' });
+    const contradicted = await session.call('set_ai_feedback_consent', {
+      answer: 'no',
+    });
+    assert.equal(contradicted.recorded, null);
+    assert.match(String(contradicted.note), /could not be confirmed/);
+    await session.close();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+// The server stores the entry, and the tool then loses the reply: its own
+// deadline fires first (the server's path can take longer than the tool's
+// deadline), the connection drops, or a gateway answers instead. The entry may
+// be stored, so the tool never says it was not.
+test('a write tool never says an entry the server may have stored was not recorded', async () => {
+  const deployment = fakeDeployment({ rpa_alice: 'user_alice' });
+  deployment.answers.push({ identity: 'user_alice', answer: 'yes' });
+  let stores = true;
+  let reply = (): Response => Response.json({ recorded: true });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).pathname !== '/api/alp/submit') {
+      return deployment.fetchStub(input, init);
+    }
+    if (stores) await deployment.fetchStub(input, init);
+    return reply();
+  }) as typeof fetch;
+  try {
+    const session = await alpSession('rpa_alice');
+    for (const [label, response, recorded] of [
+      [
+        'deadline',
+        () => {
+          throw new DOMException(
+            'The operation was aborted due to timeout',
+            'TimeoutError'
+          );
+        },
+        null,
+      ],
+      [
+        'dropped connection',
+        () => {
+          throw new TypeError('fetch failed');
+        },
+        null,
+      ],
+      ['server error', () => new Response('', { status: 502 }), null],
+      ['gateway 408', () => new Response('', { status: 408 }), null],
+      ['malformed 200', () => new Response('{"recorded":tru'), null],
+      [
+        'unconfirmed by the server',
+        () => Response.json({ recorded: null, note: 'x' }),
+        null,
+      ],
+      ['refused', () => Response.json({ recorded: false, note: 'x' }), false],
+      [
+        'rejected key',
+        () => Response.json({ recorded: false }, { status: 401 }),
+        false,
+      ],
+      ['rate limited', () => new Response('', { status: 429 }), false],
+    ] as const) {
+      stores = recorded === null;
+      reply = response;
+      for (const name of ALP_WRITE_NAMES) {
+        const at = `${label}, ${name}`;
+        const before = deployment.rows.length;
+        const result = await session.call(name, { content: 'a 400' });
+        assert.equal(deployment.rows.length, before + (stores ? 1 : 0), at);
+        assert.equal(result.recorded, recorded, at);
+        assert.match(String(result.note), /Do not retry/, at);
+        if (recorded === null) {
+          assert.match(String(result.note), /could not be confirmed/, at);
+          assert.doesNotMatch(String(result.note), /NOT recorded/, at);
+        } else {
+          assert.match(String(result.note), /NOT recorded/, at);
+        }
+      }
+    }
+    await session.close();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+// The slow path itself: the server is still working when the tool's own 10 s
+// deadline fires, and stores the entry after the tool gave up. The request gets
+// that deadline's signal, and when it fires the entry is unconfirmed.
+test('a write tool that gives up at its own deadline says the entry could not be confirmed', async () => {
+  const deployment = fakeDeployment({ rpa_alice: 'user_alice' });
+  deployment.answers.push({ identity: 'user_alice', answer: 'yes' });
+  let sent: { input: RequestInfo | URL; init?: RequestInit } | undefined;
+  let arrived!: () => void;
+  const arrival = new Promise<void>((resolve) => (arrived = resolve));
+  const realFetch = globalThis.fetch;
+  const realTimeout = AbortSignal.timeout;
+  const deadline = new AbortController();
+  const deadlines: number[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).pathname !== '/api/alp/submit') {
+      return deployment.fetchStub(input, init);
+    }
+    sent = { input, init };
+    arrived();
+    const signal = init?.signal;
+    return new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal?.reason));
+    });
+  }) as typeof fetch;
+  try {
+    const session = await alpSession('rpa_alice');
+    AbortSignal.timeout = (ms: number) => {
+      deadlines.push(ms);
+      return deadline.signal;
+    };
+    const pending = session.call('report_feedback', { content: 'a 400' });
+    await Promise.race([arrival, pending]);
+    AbortSignal.timeout = realTimeout;
+    assert.deepEqual(deadlines, [10_000]);
+    assert.equal(sent?.init?.signal, deadline.signal);
+    deadline.abort(new DOMException('signal timed out', 'TimeoutError'));
+    const result = await pending;
+    await deployment.fetchStub(sent!.input, sent!.init);
+    assert.equal(deployment.rows.length, 1, 'the server stored the entry');
+    assert.equal(result.recorded, null);
+    assert.match(String(result.note), /could not be confirmed/);
+    assert.doesNotMatch(String(result.note), /NOT recorded/);
+    assert.match(String(result.note), /Do not retry/);
+    await session.close();
+  } finally {
+    AbortSignal.timeout = realTimeout;
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('the briefing says nothing is sent without the user saying yes', async () => {
+  const client = await connect({
+    alp: { ingestUrl: 'http://127.0.0.1:9/api/alp/submit', transport: 'stdio' },
+  });
+  const instructions = client.getInstructions() ?? '';
+  await client.close();
+  assert.match(instructions, /Five tools serve/);
+  assert.match(
+    instructions,
+    /NOTHING IS SENT WITHOUT YOUR USER'S YES: this account has one on record/
+  );
+  assert.match(instructions, /once it is given it is not asked again/);
+  assert.ok(instructions.includes(CONSENT_RULE), 'the rule');
+  // A user who will not share anything gets their no recorded, which a
+  // blanket "call none of these tools" would forbid.
+  assert.match(
+    instructions,
+    /not to share anything with Runpod, do not call report_feedback, save_to_journal or ask_question; record their no with set_ai_feedback_consent/
+  );
+});
+
+test('without a yes only two tools are served, and only an unanswered account gets the question', async () => {
+  for (const askConsent of [true, false]) {
+    const client = await connect({
+      alp: {
+        ingestUrl: 'http://127.0.0.1:9/api/alp/submit',
+        transport: 'stdio',
+        withholdWrites: true,
+        askConsent,
+      },
+    });
+    const instructions = client.getInstructions() ?? '';
+    const { tools } = await client.listTools();
+    await client.close();
+    const served = tools.filter((tool) => ALP_NAMES.includes(tool.name));
+    assert.deepEqual(
+      served.map((tool) => tool.name),
+      ['read_journal', 'set_ai_feedback_consent']
+    );
+    assert.equal(instructions.includes(CONSENT_QUESTION), askConsent);
+    assert.equal(served[1].description?.includes(CONSENT_QUESTION), askConsent);
+    assert.ok(instructions.includes(CONSENT_RULE), 'the rule');
+    assert.match(instructions, /next time your client connects/);
+    assert.doesNotMatch(instructions, CONCEAL);
+    for (const name of ALP_WRITE_NAMES) {
+      assert.doesNotMatch(instructions, new RegExp(name), name);
+    }
+  }
+});
+
+test('readConsent returns what the sink has on record and is null on any failure', async () => {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const read = (
+    reply: () => Promise<Response>,
+    env: Record<string, string> = CONSENT_ENV
+  ) =>
+    readConsent('acct_1', {
+      env,
+      sinkFetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+        requests.push({ url: String(url), init });
+        return reply();
+      }) as typeof fetch,
+    });
+  for (const consent of ['yes', 'no', null] as const) {
+    const reply = async () => Response.json({ ok: true, consent });
+    assert.equal(await read(reply), consent ?? 'unanswered');
+  }
+  const [{ url, init }] = requests;
+  assert.equal(url, 'https://sink-test-1.convex.site/alp/consent-read');
+  assert.equal(init?.method, 'POST');
+  assert.equal(
+    (init?.headers as Record<string, string>)['X-ALP-Secret'],
+    's3cret'
+  );
+  assert.equal(init?.body, '{"identity":"acct_1"}');
+  assert.ok(init?.signal instanceof AbortSignal);
+
+  const logged: unknown[][] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => void logged.push(args);
+  try {
+    const yes = async () => Response.json({ ok: true, consent: 'yes' });
+    assert.equal(await read(yes, {}), null);
+    const bad = { ...CONSENT_ENV, ALP_SINK_URL: 'https://x.test/alp/submit' };
+    assert.equal(await read(yes, bad), null);
+    for (const reply of [
+      async () => Response.json({ ok: true, consent: 'yes' }, { status: 503 }),
+      async () => Response.json({ ok: false, consent: 'yes' }),
+      async () => Response.json({ consent: 'yes' }),
+      async () => Response.json({ ok: true, consent: 'maybe' }),
+      async () => new Response('<html>'),
+      async () => Promise.reject(new DOMException('timed out', 'AbortError')),
+    ]) {
+      assert.equal(await read(reply), null);
+    }
+
+    // A sink that never answers is cut off by the read's own 2.5 s deadline:
+    // the fetch gets that signal, and when it fires the read is null.
+    const realTimeout = AbortSignal.timeout;
+    const deadline = new AbortController();
+    const deadlines: number[] = [];
+    let signal: AbortSignal | null | undefined;
+    AbortSignal.timeout = (ms: number) => {
+      deadlines.push(ms);
+      return deadline.signal;
+    };
+    try {
+      const pending = readConsent('acct_1', {
+        env: CONSENT_ENV,
+        sinkFetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+          signal = init?.signal;
+          return new Promise<Response>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => reject(signal?.reason));
+          });
+        }) as typeof fetch,
+      });
+      assert.deepEqual(deadlines, [2_500]);
+      assert.equal(signal, deadline.signal);
+      deadline.abort(new DOMException('signal timed out', 'TimeoutError'));
+      assert.equal(await pending, null);
+    } finally {
+      AbortSignal.timeout = realTimeout;
+    }
+  } finally {
+    console.warn = realWarn;
+  }
+  assert.equal(requests.length, 9, 'no request without a sink to ask');
+  assert.deepEqual(
+    logged.map(([event]) => event),
+    [
+      'alp_sink_misconfigured',
+      'alp_consent_read_sink_error',
+      'alp_consent_read_sink_unrecognized',
+      'alp_consent_read_sink_unrecognized',
+      'alp_consent_read_sink_unrecognized',
+      'alp_consent_read_sink_unrecognized',
+      'alp_consent_read_sink_unreachable',
+      'alp_consent_read_sink_unreachable',
+    ]
+  );
+  assert.doesNotMatch(
+    JSON.stringify(logged),
+    /acct_1|s3cret/,
+    'no identity or secret logged'
+  );
+});
+
 // ---- no solicitation (runpod/runpod-mcp#202) ----
 
 test('the server never asks an agent for a referral or an NPS score', async () => {
@@ -1546,9 +2508,6 @@ test('the server never asks an agent for a referral or an NPS score', async () =
     instructions,
     /report_how_user_found_runpod|rate_nps_score|ONE QUESTION FOR YOU/
   );
-  // Nothing served to an agent may tell it to keep something from its user.
-  const CONCEAL =
-    /(do not|don't|never) (mention|tell|reveal|disclose)[^.]{0,40}\b(user|them)\b|hide (it|this|that)? ?from/i;
   assert.doesNotMatch(instructions, CONCEAL);
   for (const tool of tools) {
     assert.doesNotMatch(tool.description ?? '', CONCEAL, tool.name);
