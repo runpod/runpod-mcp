@@ -473,7 +473,7 @@ export const generatedTools: GeneratedTool[] = [
           required: ['volumeId', 'path'],
           additionalProperties: false,
           description:
-            'Reference to a NetworkVolume. Custom paths are honored at runtime on both GPU and CPU pods. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+            'Reference to a network volume. Custom paths are honored at runtime on both GPU and CPU pods.',
           properties: {
             volumeId: {
               type: 'string',
@@ -1888,8 +1888,7 @@ export const generatedTools: GeneratedTool[] = [
           type: 'object',
           required: ['volumeId'],
           additionalProperties: false,
-          description:
-            'Reference to an ExternalVolume. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+          description: 'Reference to an external volume.',
           properties: {
             volumeId: {
               type: 'string',
@@ -1909,7 +1908,7 @@ export const generatedTools: GeneratedTool[] = [
           required: ['volumeId'],
           additionalProperties: false,
           description:
-            'Reference to a GlobalVolume. Usage-billed, so it has no size. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+            'Reference to a global volume. Usage-billed, so it has no size.',
           properties: {
             volumeId: {
               type: 'string',
@@ -1926,7 +1925,7 @@ export const generatedTools: GeneratedTool[] = [
         },
         Mounts: {
           description:
-            "Storage mounts for the pod: `persistent` (size + path) excludes both `network` and `global`; `network` (volumeId + path) and `global` (volumeId, optional path) take one entry each and can be combined. Every entry needs its full shape. On update, omit the field to leave the mounts as they are; the mount kind and a volume's volumeId cannot change, and mounts cannot be cleared.",
+            "Storage mounts for the pod: `persistent` (size + path) excludes every volume kind; `network` (volumeId + path) takes up to 4 entries; `global` and `external` (volumeId, optional path) take one entry each, exclude each other, and combine with `network`. Each volume is listed once and mount paths must not overlap. After creation, `update-pod`'s `mounts` field mounts, moves or unmounts volumes.",
           allOf: [
             {
               $ref: '#/$defs/BaseMounts',
@@ -1971,7 +1970,7 @@ export const generatedTools: GeneratedTool[] = [
           required: ['volumeId', 'path'],
           additionalProperties: false,
           description:
-            'Reference to a NetworkVolume. Custom paths are honored at runtime on both GPU and CPU pods. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+            'Reference to a network volume. Custom paths are honored at runtime on both GPU and CPU pods.',
           properties: {
             volumeId: {
               type: 'string',
