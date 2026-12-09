@@ -1,5 +1,18 @@
 # @runpod/mcp-server
 
+## 6.2.0
+
+### Minor Changes
+
+- 649e7b6: AI feedback is stored only after the user says yes, and once the account has answered the question is not asked again. Until the account has a yes on record, the hosted server leaves `report_feedback`, `save_to_journal` and `ask_question` out of `initialize` and `tools/list`; while the account has not answered, its briefing and the `set_ai_feedback_consent` description carry the question for the user. A write without a yes on record is not forwarded to the sink, and the sink checks again before it stores anything. The new `set_ai_feedback_consent` tool records the answer, which the hosted server keeps per account with how it arrived. A yes can be withdrawn with a no, and a no from anyone on the account stops AI feedback for the whole account; a later yes does not undo it. A write or an answer whose reply is lost or cannot be read is reported as unconfirmed, not as unsaved, since the store may have kept it.
+
+  For integrators of `@runpod/mcp-server/hosted`: `handleMcpRequest` reads the account's consent from the sink's `/alp/consent-read` route on `initialize` and `tools/list` (up to 2.5 s), and `handleAlpSubmit` reads it before it forwards a write, so deploy that route first; until it is live, no account is offered the three tools and no write is forwarded. The sink now replies to a write without a yes on record with the account's consent instead of an id, `handleAlpConsent` is exported for `POST /api/alp/consent`, and `@runpod/mcp-server/alp` exports `CONSENT_ANSWERS`, `CONSENT_SOURCES`, `isConsentAnswer` and `isConsentSource` for the sink.
+
+### Patch Changes
+
+- 15a92bd: `exec-pod` and the server instructions no longer say that a Pod that was just created can answer `404` for about 10 seconds before `409` "Pod container is starting": a Pod whose container is starting answers `409` from the start.
+- 5f8e537: Correct the storage mount descriptions in `create-pod` and `create-cluster`. They said a Pod takes one network volume and that its mounts cannot change after creation; a Pod takes up to four network volumes plus one global or external volume, and `update-pod`'s `mounts` field mounts, moves or unmounts them. The volume references no longer point at `UpdatePodMounts`, a schema those tools do not carry.
+
 ## 6.1.0
 
 ### Minor Changes
