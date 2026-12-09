@@ -177,6 +177,12 @@ Endpoints are image-based — pass an image and a GPU pool (a `pool` value from 
 
 A create request gets the plan and its hourly price first: the briefing the server gives your agent has it wait for your go before anything that bills (a Pod, an endpoint, a volume, a cluster), restate the price when it changes, and list what it created when the work is done. When nobody can reply in the conversation, such as a scheduled or headless run, it puts the plan and price in its output instead, creates only what the task asked for, and never creates a cluster.
 
+```text
+Upload the ./weights folder to my global volume shared-weights.
+```
+
+The server returns one signed URL per file, and the agent uploads each file to its URL with its own HTTP client, such as `curl`. File contents never pass through the server.
+
 See [`docs/configuration.md`](docs/configuration.md) for host overrides, private image pull (registry credentials vs ECR delegation), and large-output handling.
 
 ## Security
@@ -186,6 +192,7 @@ This server acts with the full permissions of the supplied API key.
 - Never share your API key.
 - Be deliberate with destructive tools. Every tool carries MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) derived from the operation it wraps, so a host can auto-approve reads and gate `delete-pod` or `purge-endpoint-queue` on a human.
 - Each request authenticates with its own caller-supplied token, which is forwarded to the Runpod API and **never persisted server-side**. The server never holds a credential of its own and never shares one across users.
+- A signed URL for a global volume file works for whoever holds it until it expires, at most an hour after it was issued. No tool returns storage credentials for a global volume.
 
 ## Local development
 
