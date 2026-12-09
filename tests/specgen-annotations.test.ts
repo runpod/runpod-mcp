@@ -207,6 +207,7 @@ const expectedHints = new Map<string, string>([
   ['search-concepts', 'TFTF'],
   ['search-docs', 'TFTT'],
   ['set-endpoint-gpus', 'FTTT'],
+  ['set_ai_feedback_consent', 'FFTT'],
   ['stream-job', 'FTFT'],
   ['stream-pod-logs', 'TFTT'],
   ['stream-worker-logs', 'TFTT'],

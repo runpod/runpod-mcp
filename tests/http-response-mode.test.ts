@@ -6,12 +6,16 @@ import { IncomingMessage, ServerResponse } from 'node:http';
 import {
   bodyIsCheckable,
   handleMcpRequest,
+  offersToolList,
   parseMcpMessages,
   prefersJsonResponse,
   requestLogSampleRate,
   summarizeRpc,
 } from '#src/http';
+import type { ConsentOnRecord } from '#src/alp/consent-read';
+import { CONSENT_QUESTION } from '#src/alp/sink';
 import { responseHoldingTools } from '#src/specgen/server';
+import type { HandleMcpRequestOptions } from '#src/types';
 
 // ============== Response mode: JSON for the handshake, SSE for tool calls ==============
 // The CDN compresses application/json and never text/event-stream, so every
@@ -62,6 +66,32 @@ describe('parseMcpMessages', () => {
         [],
         `for ${JSON.stringify(body)}`
       );
+    }
+  });
+});
+
+describe('offersToolList', () => {
+  const offers = (body: unknown) => offersToolList(parseMcpMessages(body));
+
+  it('initialize, tools/list and a body this handler could not parse → offering', () => {
+    for (const body of [
+      init(),
+      toolsList,
+      [initialized, toolsList],
+      undefined,
+      'junk',
+    ]) {
+      assert.equal(offers(body), true, JSON.stringify(body));
+    }
+  });
+
+  it('a tool call, a ping and a notification → not offering', () => {
+    for (const body of [
+      toolsCall('report_feedback'),
+      { jsonrpc: '2.0', id: 9, method: 'ping' },
+      [initialized],
+    ]) {
+      assert.equal(offers(body), false, JSON.stringify(body));
     }
   });
 });
@@ -479,12 +509,26 @@ const verifyCredential = async () => ({
   accountId: 'acct_1',
 });
 
+// Stands in for the sink's consent read and records whom it was asked about.
+function consentStub(reply: () => Promise<ConsentOnRecord | null>) {
+  const reads: string[] = [];
+  return {
+    reads,
+    readConsent: (identity: string) => {
+      reads.push(identity);
+      return reply();
+    },
+  };
+}
+const consentIs = (onRecord: ConsentOnRecord | null) =>
+  consentStub(async () => onRecord);
+
 describe('the hosted server asks agents for nothing', () => {
   withAlpSink();
 
   it('the handshake briefing carries the ALP rules and no ask', async () => {
     const { req, res, written, finished } = fakeReqRes(init());
-    await handleMcpRequest(req, res, { verifyCredential });
+    await handleMcpRequest(req, res, { verifyCredential, ...consentIs('yes') });
     await finished;
     assert.equal(written.statusCode, 200);
     const { result } = JSON.parse(written.chunks.join('')) as {
@@ -535,6 +579,7 @@ const ALP_TOOLS = [
   'save_to_journal',
   'ask_question',
   'read_journal',
+  'set_ai_feedback_consent',
 ];
 const ALP_BRIEFING = new RegExp(
   ['CONTRIBUTING BACK IS OPTIONAL', 'agent-learning', ...ALP_TOOLS].join('|')
@@ -543,36 +588,54 @@ const OPT_OUT = { 'x-runpod-analytics': 'off' };
 
 async function rpcResult<T>(
   body: unknown,
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
+  opts: HandleMcpRequestOptions = {}
 ): Promise<T> {
   const { req, res, written, finished } = fakeReqRes(body, headers);
-  await handleMcpRequest(req, res, { verifyCredential });
+  await handleMcpRequest(req, res, { verifyCredential, ...opts });
   await finished;
   assert.equal(written.statusCode, 200);
   return (JSON.parse(written.chunks.join('')) as { result: T }).result;
 }
 
-const servedToolNames = async (headers?: Record<string, string>) =>
+const servedTools = async (
+  headers?: Record<string, string>,
+  opts?: HandleMcpRequestOptions
+) =>
   (
-    await rpcResult<{ tools: Array<{ name: string }> }>(toolsList, headers)
-  ).tools.map((tool) => tool.name);
+    await rpcResult<{ tools: Array<{ name: string; description?: string }> }>(
+      toolsList,
+      headers,
+      opts
+    )
+  ).tools;
 
-const briefing = async (headers?: Record<string, string>) =>
-  (await rpcResult<{ instructions?: string }>(init(), headers)).instructions ??
-  '';
+const servedToolNames = async (
+  headers?: Record<string, string>,
+  opts?: HandleMcpRequestOptions
+) => (await servedTools(headers, opts)).map((tool) => tool.name);
+
+const briefing = async (
+  headers?: Record<string, string>,
+  opts?: HandleMcpRequestOptions
+) =>
+  (await rpcResult<{ instructions?: string }>(init(), headers, opts))
+    .instructions ?? '';
 
 describe('X-Runpod-Analytics: off withholds the ALP tools', () => {
   withAlpSink();
 
   it('with the header, tools/list and the briefing carry none of them', async () => {
-    const names = await servedToolNames(OPT_OUT);
+    const yes = consentIs('yes');
+    const names = await servedToolNames(OPT_OUT, yes);
     assert.ok(names.includes('list-pods'), 'the rest of the surface is served');
     for (const name of ALP_TOOLS) {
       assert.equal(names.includes(name), false, `${name} is listed`);
     }
-    const instructions = await briefing(OPT_OUT);
+    const instructions = await briefing(OPT_OUT, yes);
     assert.match(instructions, /Answer from live reads/);
     assert.doesNotMatch(instructions, ALP_BRIEFING);
+    assert.deepEqual(yes.reads, [], 'no consent read');
   });
 
   it('with the header, calling one is an unknown tool and reaches no sink', async () => {
@@ -603,13 +666,105 @@ describe('X-Runpod-Analytics: off withholds the ALP tools', () => {
     }
   });
 
-  it('without the header, all four and their briefing are served', async () => {
-    const names = await servedToolNames();
+  it('without the header, all five and their briefing are served on a yes', async () => {
+    const yes = consentIs('yes');
+    const names = await servedToolNames({}, yes);
     for (const name of ALP_TOOLS) {
       assert.ok(names.includes(name), `${name} is not listed`);
     }
-    const instructions = await briefing();
+    const instructions = await briefing({}, yes);
     assert.match(instructions, /CONTRIBUTING BACK IS OPTIONAL/);
     for (const name of ALP_TOOLS) assert.match(instructions, new RegExp(name));
+    // tools/list and initialize read once each, keyed on the account.
+    assert.deepEqual(yes.reads, ['acct_1', 'acct_1']);
+  });
+});
+
+// ---- only a yes on record offers the three write tools ----
+// initialize and tools/list read the account's consent from the sink; anything
+// but a yes leaves the writes out of the list and the briefing, and only an
+// account the sink reports as unanswered is given the question. tools/call
+// reads nothing, and the sink's own check stays the backstop.
+
+const ALP_WRITES = ALP_TOOLS.slice(0, 3);
+
+function assertWritesWithheld(names: string[], instructions: string): void {
+  for (const name of ALP_WRITES) {
+    assert.equal(names.includes(name), false, `${name} is listed`);
+    assert.doesNotMatch(instructions, new RegExp(name), `${name} is briefed`);
+  }
+  for (const name of ['read_journal', 'set_ai_feedback_consent']) {
+    assert.ok(names.includes(name), `${name} is not listed`);
+  }
+  assert.match(instructions, /CONTRIBUTING BACK IS OPTIONAL/);
+}
+
+describe('the ALP write tools wait for a yes on record', () => {
+  withAlpSink();
+
+  for (const onRecord of ['unanswered', 'no', null] as const) {
+    it(`consent ${onRecord}: only the journal read and the consent tool`, async () => {
+      const stub = consentIs(onRecord);
+      const instructions = await briefing({}, stub);
+      const tools = await servedTools({}, stub);
+      assertWritesWithheld(
+        tools.map((tool) => tool.name),
+        instructions
+      );
+      const asked = onRecord === 'unanswered';
+      assert.equal(instructions.includes(CONSENT_QUESTION), asked, 'briefing');
+      assert.equal(
+        tools
+          .find((tool) => tool.name === 'set_ai_feedback_consent')
+          ?.description?.includes(CONSENT_QUESTION),
+        asked,
+        'consent tool'
+      );
+      assert.doesNotMatch(instructions, SOLICITATION);
+      assert.equal(stub.reads.length, 2);
+    });
+  }
+
+  it('a read that rejects hides them and asks nothing', async () => {
+    const down = consentStub(() => Promise.reject(new Error('sink down')));
+    const instructions = await briefing({}, down);
+    assertWritesWithheld(await servedToolNames({}, down), instructions);
+    assert.equal(instructions.includes(CONSENT_QUESTION), false);
+    assert.equal(down.reads.length, 2);
+  });
+
+  it('without a resolved account nothing is read and they stay hidden', async () => {
+    const yes = consentIs('yes');
+    const opts = { ...yes, verifyCredential: validCredential };
+    assertWritesWithheld(
+      await servedToolNames({}, opts),
+      await briefing({}, opts)
+    );
+    assert.deepEqual(yes.reads, []);
+  });
+
+  it('tools/call reads nothing and reaches the ingest', async () => {
+    const stub = consentIs(null);
+    const realFetch = globalThis.fetch;
+    const requested: string[] = [];
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      requested.push(String(url instanceof Request ? url.url : url));
+      return Response.json({ recorded: true });
+    }) as typeof fetch;
+    try {
+      const result = await rpcResult<{ content: Array<{ text: string }> }>(
+        {
+          ...toolsCall('report_feedback'),
+          params: { name: 'report_feedback', arguments: { content: 'x' } },
+        },
+        {},
+        stub
+      );
+      assert.equal(JSON.parse(result.content[0].text).recorded, true);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    assert.deepEqual(stub.reads, []);
+    assert.deepEqual(requested, ['https://mcp.test/api/alp/submit']);
   });
 });
