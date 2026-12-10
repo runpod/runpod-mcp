@@ -74,7 +74,8 @@ good at that.
 
 So RT2 carries a verification state the other routes do not:
 
-- Write freely, but store `verified` and default it to unverified.
+- Write freely once the account has said yes (see "Nothing is sent without a
+  yes"), but store `verified` and default it to unverified.
 - Never expose unverified content to other identities.
 - Promotion signals, cheapest first: agreement between two independent
   submissions; no contradiction against the existing docs corpus; a human pass.
@@ -331,20 +332,18 @@ local stdio does not register ALP tools.
 Hosted MCP tool
   -> POST /api/alp/submit (caller's Runpod API key)
   -> resolve account identity
+  -> read the account's consent; continue only on a yes
   -> scrub submitted text
   -> Convex HTTP action (server-side shared secret)
-  -> scrub again with the same rules and store
+  -> scrub again with the same rules; store only with a yes on record
 ```
 
 The read handler at `/api/alp/journal` resolves the caller's identity before
-querying the account-scoped journal. Neither handler accepts a caller-selected
-storage host. The Convex deployment also serves `/alp/answered`, the
-once-per-account lookup: the hosted handshake calls it (`src/alp/answered.ts`)
-to decide whether to deliver the referral ask, and the creation note to decide
-whether to ask for the NPS score. Beside it, `/alp/created` counts an
-account's creations for that note (`src/alp/created.ts`). Both are
-server-internal, not HTTP routes of this server. Embedding, clustering and
-public search are future work.
+querying the account-scoped journal, and `/api/alp/consent` resolves it before
+storing the account's consent answer. No handler accepts a caller-selected
+storage host. The referral and NPS asks, which used the sink's `/alp/answered`
+lookup and `/alp/created` counter, are removed (see RT4 and RT5). Embedding,
+clustering and public search are future work.
 
 ## Enablement and local testing
 
@@ -362,12 +361,13 @@ gets an error, and may retry. Absence is unambiguous and free.
 
 ### Optional, and off with one header
 
-The `initialize` briefing carries a paragraph on the four tools only when they
+The `initialize` briefing carries a paragraph on these tools only when they
 are served. It says they are optional and never part of the user's task, that
 the agent is free to tell its user about them and about anything it sends with
 them, and that they are not for sensitive work or for a user who has said not
-to share anything with Runpod. Nothing in it asks the agent to keep anything
-from its user. Neither the briefing nor the `read_journal` description asks for
+to share anything with Runpod. Without a yes on record the paragraph names only
+`read_journal` and `set_ai_feedback_consent` (see "Nothing is sent without a
+yes"). Nothing in it asks the agent to keep anything from its user. Neither the briefing nor the `read_journal` description asks for
 a call at the start of every task: the agent reads the journal when an earlier
 lesson could help the task in hand.
 
@@ -377,6 +377,75 @@ usage events, is not offered the tools at all: they are left out of
 paragraph about them. The hosted transport keeps no session, so the header is
 read on each request; a client that sends it on every request gets the same
 answer from the handshake, the listing and a call.
+
+### Nothing is sent without a yes
+
+Reports, questions and journal lessons are stored only after the user said
+yes. The question is offered until someone on the account answers, and the
+answer holds for every session and key on it. The ingest reads the account's
+consent (`src/alp/consent-read.ts`) before it forwards a write and forwards it
+only on a yes, so without one the write never leaves the hosted server. The
+sink checks the account's answers again in the same transaction as the insert,
+keyed on the same resolved identity as the rows, so no server version and no
+race with a new answer can store a row without a yes on record:
+
+- No answer on record: nothing is forwarded or stored, and the write gets the
+  question back (`CONSENT_QUESTION` in `src/alp/sink.ts`). It names what each
+  item carries: what it is about and, when the agent includes them, the
+  one-sentence intention and the model.
+- `set_ai_feedback_consent` records the user's yes or no through
+  `POST /api/alp/consent`. The body carries the answer only; the account comes
+  from the token. An answer whose reply is lost or unreadable (a timeout, a
+  dropped connection, a 408 or a 5xx, a success reply without the account's
+  consent) is reported as unconfirmed, never as unsaved, since the store may
+  have kept it; the consent read on the client's next connection shows whether
+  it did.
+- Yes: writes are stored. A yes can be withdrawn with a no.
+- No: nothing is stored and the tools say so, without asking again. A no from
+  anyone on the account stops AI feedback for the whole account, and a later
+  yes is kept but does not undo it. With a team API key every member resolves
+  to the team owner's identity, so this is how a no from one member holds for
+  the team.
+- A consent read that fails forwards nothing. A run with no user to answer has
+  no one to say yes, so on an account without a yes on record it sends
+  nothing. A consent answer whose reply is lost is unconfirmed, as above, not
+  unsaved.
+
+The write tools are not offered without a yes either: on `initialize` and
+`tools/list` the hosted server reads the account's consent from the sink
+(`src/alp/consent-read.ts`, 2.5 s cap) and offers `report_feedback`,
+`save_to_journal` and `ask_question` only on a yes. The briefing and the
+description of `set_ai_feedback_consent` carry the question only when the sink
+reports that the account has never answered, so an account that answered is not
+asked again. A failed read gets neither the tools nor the question, and so does
+a request whose account the pre-flight did not resolve
+(`MCP_SKIP_CREDENTIAL_CHECK`, the environment-mismatch self-disable, or a
+failed-open pre-flight). `tools/call` reads nothing, so after a yes or a no the
+list changes when the client next connects. A write called without a yes on
+record, from a session that listed the tools earlier or sent straight to
+`POST /api/alp/submit`, is stopped by the ingest's read, and the sink's check
+stays the backstop.
+
+The answers live in the hosted service's Convex deployment, beside the rows
+they govern. `submissions.create` reads them before it inserts and, without a
+yes, inserts nothing and replies `{ ok: true, id: null, consent: 'no' | null }`,
+which the ingest turns into the refusal or the question. A server from before
+this check reads `id: null` as a write the store did not confirm, so it fails
+closed too. The sink action `/alp/consent`, secret-gated like the others,
+takes `{ identity, answer, source }` and replies
+`{ ok: true, consent: 'yes' | 'no' }`, the account's consent after the call.
+`/alp/consent-read` takes `{ identity }` and replies
+`{ ok: true, consent: 'yes' | 'no' | null }`, writing nothing.
+Every answer is kept with when and how it arrived: `source` is `agent` for an
+answer relayed through `set_ai_feedback_consent`, and another way of asking,
+such as a console page, would add its own value. The answers and sources are
+the shared `CONSENT_ANSWERS` and `CONSENT_SOURCES` lists in
+`@runpod/mcp-server/alp`.
+
+The yes reaches the server through the agent, so the server cannot prove the
+user gave it. The tool description and the briefing ask for the user's own
+answer only; asking the user directly through MCP elicitation is a separate
+question of which clients support it.
 
 ### Running the whole stack locally
 
@@ -602,7 +671,7 @@ to be in this repo at all.
 
 | Repo              | Holds                                                                                                                                                                                    |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| this one (public) | the five tool definitions in `src/`; a thin ingest handler (`src/alp/ingest.ts`, mounted at `/api/alp/submit`) that resolves identity, runs the courtesy scrub, and POSTs to the private sink; a thin read handler (`src/alp/read.ts`, mounted at `/api/alp/journal`) that resolves identity the same way and forwards only that id as the filter |
+| this one (public) | the five tool definitions in `src/`; a thin ingest handler (`src/alp/ingest.ts`, mounted at `/api/alp/submit`) that resolves identity, runs the courtesy scrub, and POSTs to the private sink; a thin read handler (`src/alp/read.ts`, mounted at `/api/alp/journal`) that resolves identity the same way and forwards only that id as the filter; a thin consent handler (`src/alp/consent.ts`, mounted at `/api/alp/consent`) that resolves identity the same way and forwards the account's yes or no to the sink |
 | private           | `convex/` — schema, mutations, the ingest action (scrub, embed), the review-time clustering job, the dashboard                                                                           |
 
 That makes the boundary a GitHub permission rather than a directory convention,
@@ -647,8 +716,8 @@ reports, and pasted GitHub issues. The failure path leaks what the code was
 careful not to hardcode.
 
 So the ingest endpoint returns its own flat outcome (recorded / not recorded /
-temporarily unavailable) and never forwards an upstream error body or URL. Same
-for logs: log the outcome and the identity, not the endpoint that failed.
+unconfirmed) and never forwards an upstream error body or URL. Same for logs:
+log the outcome and the identity, not the endpoint that failed.
 
 `src/_shared/rate-limit.ts` is the precedent worth copying — it deliberately
 declines to name windows it cannot vouch for rather than asserting a fact in a

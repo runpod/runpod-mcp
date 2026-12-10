@@ -93,6 +93,31 @@ test('references are rewritten structurally and collect transitive definitions o
   );
 });
 
+test('referenced unions declare a type only when every branch shares it', () => {
+  const objectRef = { $ref: '#/components/schemas/ObjectBody' };
+  const secondRef = { $ref: '#/components/schemas/OtherBody' };
+  for (const keyword of ['oneOf', 'anyOf']) {
+    for (const [branches, type] of [
+      [[objectRef, secondRef], 'object'],
+      [[objectRef, { type: 'string' }], undefined],
+      [[objectRef, true], undefined],
+    ] as const) {
+      const spec = bodySpec({ $ref: '#/components/schemas/Input' });
+      spec.components = {
+        schemas: {
+          Input: { [keyword]: branches },
+          ObjectBody: { type: 'object' },
+          OtherBody: { allOf: [objectRef] },
+        },
+      };
+      const [tool] = generateTools(spec);
+      assert.deepEqual(tool.inputSchema.properties, {
+        body: { $ref: '#/$defs/Input', ...(type && { type }) },
+      });
+    }
+  }
+});
+
 test('operation parameters override inherited requirements and serialization', () => {
   const [tool] = generateTools({
     paths: {

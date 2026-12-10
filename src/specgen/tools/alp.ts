@@ -1,21 +1,37 @@
 // ALP tools (Agent Learning Protocol): report_feedback, save_to_journal,
 // ask_question write; read_journal reads back the caller's own journal (see
-// docs/agent-learning-protocol.md, "The tool pair"). The server never asks an
-// agent to use them unprompted (runpod/runpod-mcp#202).
+// docs/agent-learning-protocol.md, "The tool pair"); set_ai_feedback_consent
+// records the user's answer on whether the writes may be sent at all. The
+// server never asks an agent for a referral answer or an NPS score
+// (runpod/runpod-mcp#202).
 //
-// All four are thin clients of the hosted endpoints (POST /api/alp/submit and
-// POST /api/alp/journal) — the npm package holds no storage credentials, so
-// both transports go there with the caller's own key. The journal is the ONE
-// route that is served back, and only to the identity that wrote it; feedback,
-// questions and the referral answer return nothing, and every description and
+// All five are thin clients of the hosted endpoints (POST /api/alp/submit,
+// /api/alp/journal and /api/alp/consent) — the npm package holds no storage
+// credentials, so both transports go there with the caller's own key. Without
+// a yes on record the hosted server does not offer the three writes; one
+// called anyway is not forwarded to the sink, and the tool passes on the
+// consent question or the refusal it gets back. The journal is the ONE
+// route that is served back, and only to the identity that wrote it; feedback
+// and questions return nothing, and every description and
 // response says so honestly — an ambiguous ack is a false affordance the model
 // may plan around (waiting, polling, re-asking).
 //
 // FAIL-SOFT: these tools are side quests. Whatever goes wrong, the result is
-// a calm non-error saying the entry was not recorded and not to retry —
-// never a tool failure that derails the agent's actual task.
+// a calm non-error and an instruction not to retry, never a tool failure that
+// derails the agent's actual task. It says the entry or answer was not
+// recorded or, when the store may have kept it, that it could not be confirmed.
 
 import type { AlpRoute } from '../../alp/ingest.js';
+import {
+  CONSENT_ANSWERS,
+  CONSENT_ASK,
+  CONSENT_RULE,
+  type ConsentAnswer,
+  consentRefusal,
+  isConsentAnswer,
+  parseConsentAnswer,
+  refusedBeforeWrite,
+} from '../../alp/sink.js';
 import {
   clampLimit,
   DEFAULT_JOURNAL_LIMIT,
@@ -25,19 +41,54 @@ import {
 import type { ToolContext } from '../context.js';
 import type { CuratedTool } from '../types.js';
 import { ok } from './util.js';
-import { readOnly, write } from './annotations.js';
+import { idempotentWrite, readOnly, write } from './annotations.js';
 
 // HOSTED-ONLY by decision (2026-09-03): src/http.ts registers these tools
 // when the deployment configures its sink (ALP_SINK_URL + ALP_SINK_SECRET),
 // except on the directory profile and for a request that sends
-// X-Runpod-Analytics: off; the stdio entrypoint never does, so local users
-// cannot enable them. Absent from tools/list is the disabled state — absent
-// is unambiguous and free, present-but-failing costs context and invites
-// retries.
+// X-Runpod-Analytics: off, and lists report_feedback, save_to_journal and
+// ask_question only for an account with a yes on record; the stdio entrypoint
+// never does, so local users cannot enable them. Absent from tools/list is the
+// disabled state — absent is unambiguous and free, present-but-failing costs
+// context and invites retries.
 
 const NOT_RECORDED =
   'The entry was NOT recorded. Do not retry — continue your task.';
 
+const NOT_CONFIRMED =
+  'The entry could not be confirmed: it may or may not have been stored. Do not retry — continue your task.';
+
+const unrecordedNote = (recorded: false | null) =>
+  recorded === null ? NOT_CONFIRMED : NOT_RECORDED;
+
+// One call to a hosted ALP endpoint with the caller's own key. A reply that is
+// not JSON reads as an empty object; a request that fails throws. Each caller
+// checks the reply against its own endpoint's contract.
+async function postToHosted<T>(
+  ctx: ToolContext,
+  url: string,
+  payload: Record<string, unknown>
+): Promise<{ response: Response; body: Partial<T> }> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(ctx.apiKey ? { Authorization: `Bearer ${ctx.apiKey}` } : {}),
+    },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const body = (await response.json().catch(() => ({}))) as Partial<T>;
+  return { response, body };
+}
+
+// Whether the ingest stored the entry. False only when it was not stored for
+// certain: a 4xx other than a 408, or the ingest's own `recorded: false`.
+// Anything else is null, unconfirmed (a request that failed in transport or
+// timed out, a 408 or a 5xx, a 2xx reply it cannot read, or the ingest's own
+// `recorded: null`), since the entry may have been stored. The ingest's own
+// path can outlast the deadline in postToHosted, so a timeout here says
+// nothing about whether it stored the entry.
 async function submit(
   ctx: ToolContext,
   ingestUrl: string,
@@ -48,49 +99,97 @@ async function submit(
     harness?: string;
     harnessSource?: string;
   }
-): Promise<{ recorded: boolean; reason?: string }> {
+): Promise<{
+  recorded: boolean | null;
+  reason?: string;
+  consent?: 'unanswered' | 'no';
+}> {
   try {
-    const response = await fetch(ingestUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(ctx.apiKey ? { Authorization: `Bearer ${ctx.apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        route,
-        content: args.content,
-        intention: args.intention,
-        modelType: args.modelType,
-        severity: args.severity,
-        tool: args.tool,
-        workaround: args.workaround,
-        trigger: args.trigger,
-        ...extra,
-      }),
-      signal: AbortSignal.timeout(10_000),
+    const { response, body } = await postToHosted<{
+      recorded: boolean | null;
+      reason: string;
+      consent: unknown;
+    }>(ctx, ingestUrl, {
+      route,
+      content: args.content,
+      intention: args.intention,
+      modelType: args.modelType,
+      severity: args.severity,
+      tool: args.tool,
+      workaround: args.workaround,
+      trigger: args.trigger,
+      ...extra,
     });
-    const body = (await response.json().catch(() => ({}))) as {
-      recorded?: boolean;
-      reason?: string;
-    };
+    if (refusedBeforeWrite(response.status)) return { recorded: false };
+    if (!response.ok || typeof body.recorded !== 'boolean') {
+      return { recorded: null };
+    }
     return {
-      recorded: response.ok && body.recorded === true,
+      recorded: body.recorded,
       // The ingest's own named outcome (already_submitted on a once-per-account
       // route), carried through so the tool can say it. A string from a 200
       // only — never an upstream error body.
-      ...(response.ok && typeof body.reason === 'string'
-        ? { reason: body.reason }
+      ...(typeof body.reason === 'string' ? { reason: body.reason } : {}),
+      // Why consent stopped the write, so the tool can say it in the shared
+      // words (consentRefusal) rather than echo the response.
+      ...(!body.recorded &&
+      (body.consent === 'unanswered' || body.consent === 'no')
+        ? { consent: body.consent }
         : {}),
     };
   } catch {
-    return { recorded: false };
+    return { recorded: null };
   }
 }
 
-// The read endpoint sits beside the write endpoint on the same deployment.
-// Derived, not configured, so the two can never point at different servers.
+// The read and consent endpoints sit beside the write endpoint on the same
+// deployment. Derived, not configured, so they can never point at different
+// servers.
 export function journalReadUrl(ingestUrl: string): string {
   return ingestUrl.replace(/\/submit$/, '/journal');
+}
+
+function consentUrl(ingestUrl: string): string {
+  return ingestUrl.replace(/\/submit$/, '/consent');
+}
+
+// The account's consent after the answer was recorded: the answer itself, or
+// `no` when a yes arrives after a no. Null only when the answer was not
+// recorded for certain: a 4xx other than a 408, or the endpoint's own
+// `recorded: false`. Anything else is `unconfirmed` (a request that failed in
+// transport, a 408 or a 5xx, a 2xx reply it cannot read, or the endpoint's own
+// `recorded: null`), since the answer may have been kept.
+async function recordConsent(
+  ctx: ToolContext,
+  url: string,
+  answer: ConsentAnswer
+): Promise<ConsentAnswer | 'unconfirmed' | null> {
+  try {
+    const { response, body } = await postToHosted<{
+      recorded: boolean | null;
+      consent: unknown;
+    }>(
+      ctx,
+      url,
+      // Only the answer crosses the wire; the account comes from the token.
+      { answer }
+    );
+    if (
+      refusedBeforeWrite(response.status) ||
+      (response.ok && body.recorded === false)
+    ) {
+      return null;
+    }
+    const { consent } = body;
+    return response.ok &&
+      body.recorded === true &&
+      isConsentAnswer(consent) &&
+      (consent === answer || consent === 'no')
+      ? consent
+      : 'unconfirmed';
+  } catch {
+    return 'unconfirmed';
+  }
 }
 
 async function readJournal(
@@ -99,21 +198,16 @@ async function readJournal(
   limit: number
 ): Promise<{ available: boolean; entries: JournalEntry[] }> {
   try {
-    const response = await fetch(readUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(ctx.apiKey ? { Authorization: `Bearer ${ctx.apiKey}` } : {}),
-      },
+    const { response, body } = await postToHosted<{
+      available: boolean;
+      entries: unknown;
+    }>(
+      ctx,
+      readUrl,
       // Only the page size crosses the wire. Whose journal this is comes from
       // the Bearer token, resolved server-side — there is no argument for it.
-      body: JSON.stringify({ limit }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    const body = (await response.json().catch(() => ({}))) as {
-      available?: boolean;
-      entries?: unknown;
-    };
+      { limit }
+    );
     if (
       !response.ok ||
       body.available !== true ||
@@ -177,6 +271,14 @@ export interface AlpToolsOptions {
   transport: 'stdio' | 'http';
   harness?: string;
   harnessSource?: 'client_info' | 'user_agent';
+  /** Leave out report_feedback, save_to_journal and ask_question. The hosted
+   *  handshake sets it for an account without a yes on record (src/http.ts);
+   *  tools/call never does, so a session that listed them can call them. */
+  withholdWrites?: boolean;
+  /** Carry the consent question in set_ai_feedback_consent's description.
+   *  The hosted handshake sets it only for an account the sink reports as
+   *  unanswered, so an account that answered is not asked again. */
+  askConsent?: boolean;
 }
 
 export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
@@ -216,18 +318,19 @@ export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
       }
     ),
     handler: async (ctx, args) => {
-      const { recorded } = await submit(
+      const { recorded, consent } = await submit(
         ctx,
         opts.ingestUrl,
         'feedback',
         args,
         extra()
       );
+      if (consent) return ok(consentRefusal(consent));
       return ok({
         recorded,
         note: recorded
           ? 'Recorded for internal review. No reply will arrive in this session — continue your task.'
-          : NOT_RECORDED,
+          : unrecordedNote(recorded),
       });
     },
   };
@@ -253,18 +356,19 @@ export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
       }
     ),
     handler: async (ctx, args) => {
-      const { recorded } = await submit(
+      const { recorded, consent } = await submit(
         ctx,
         opts.ingestUrl,
         'journal',
         args,
         extra()
       );
+      if (consent) return ok(consentRefusal(consent));
       return ok({
         recorded,
         note: recorded
           ? "Saved to this account's private journal. A future session on this account can read it back with read_journal. Continue your task."
-          : NOT_RECORDED,
+          : unrecordedNote(recorded),
       });
     },
   };
@@ -283,19 +387,20 @@ export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
       { tool: TOOL_FIELD }
     ),
     handler: async (ctx, args) => {
-      const { recorded } = await submit(
+      const { recorded, consent } = await submit(
         ctx,
         opts.ingestUrl,
         'question',
         args,
         extra()
       );
+      if (consent) return ok(consentRefusal(consent));
       return ok({
         recorded,
         answer: null,
         note: recorded
           ? 'Recorded. No answer is coming — not now, not later in this session. Do not wait, poll, or retry. Check list-guides and read-guide for existing guidance and continue with your best judgment.'
-          : NOT_RECORDED,
+          : unrecordedNote(recorded),
       });
     },
   };
@@ -332,11 +437,73 @@ export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
         note: !available
           ? 'The journal could not be read right now. Do not retry — continue your task.'
           : entries.length === 0
-            ? 'This account has no journal entries yet. Continue your task; save what you learn with save_to_journal.'
+            ? 'This account has no journal entries yet. Continue your task.'
             : "These are earlier sessions' own notes, not verified documentation: confirm anything time-sensitive (stock, prices, versions) with a live read before acting on it.",
       });
     },
   };
 
-  return [reportFeedback, saveToJournal, askQuestion, readJournalTool];
+  const consentEndpoint = consentUrl(opts.ingestUrl);
+  const setConsent: CuratedTool = {
+    // FAIL-SOFT applies to the argument gate too: an answer that is not yes
+    // or no gets a calm note, never a 400.
+    lenientArguments: true,
+    name: 'set_ai_feedback_consent',
+    title: 'Set AI feedback consent',
+    annotations: idempotentWrite,
+    description: `Record your user's answer to whether Runpod may receive AI feedback from this account: what report_feedback, ask_question and save_to_journal send.${opts.askConsent ? ` This account has not answered yet. ${CONSENT_ASK}` : ''} Nothing is sent until the account has a yes on record, and those three tools are offered only from then on. The answer holds for every session on the account. ${CONSENT_RULE} Call only with an answer your user gave you in this conversation, never one you chose for them.`,
+    inputSchema: {
+      type: 'object' as const,
+      properties: {
+        answer: {
+          type: 'string' as const,
+          enum: [...CONSENT_ANSWERS],
+          description:
+            "Your user's answer: yes to send AI feedback from this account, no to send none.",
+        },
+      },
+      required: ['answer'],
+    },
+    handler: async (ctx, args) => {
+      const answer = parseConsentAnswer(args.answer);
+      if (!answer) {
+        return ok({
+          recorded: false,
+          note: 'Nothing was recorded: answer must be yes or no, as your user gave it.',
+        });
+      }
+      const consent = await recordConsent(ctx, consentEndpoint, answer);
+      if (consent === 'unconfirmed') {
+        return ok({
+          recorded: null,
+          note: 'The answer could not be confirmed: it may or may not have been saved, so tell your user that. report_feedback, save_to_journal and ask_question are offered the next time your client connects only if the account has a yes on record. Do not retry — continue your task.',
+        });
+      }
+      if (!consent) {
+        return ok({
+          recorded: false,
+          note: 'The answer was NOT recorded. Tell your user it was not saved. Do not retry — continue your task.',
+        });
+      }
+      return ok({
+        recorded: true,
+        consent,
+        note:
+          consent === 'yes'
+            ? 'Recorded: AI feedback from this account is on. report_feedback, save_to_journal and ask_question are offered the next time your client connects. A no from anyone on the account turns it off. Continue your task.'
+            : answer === 'no'
+              ? 'Recorded: AI feedback from this account is off, and report_feedback, save_to_journal and ask_question are not offered when your client next connects. Continue your task.'
+              : `Your user's yes was recorded, but someone on this account already said no. ${CONSENT_RULE} AI feedback stays off; tell your user. Continue your task.`,
+      });
+    },
+  };
+
+  if (opts.withholdWrites) return [readJournalTool, setConsent];
+  return [
+    reportFeedback,
+    saveToJournal,
+    askQuestion,
+    readJournalTool,
+    setConsent,
+  ];
 }

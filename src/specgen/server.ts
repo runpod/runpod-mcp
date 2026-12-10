@@ -60,6 +60,7 @@ import {
   type ErrorClass,
 } from './analytics.js';
 import { createAlpTools, type AlpToolsOptions } from './tools/alp.js';
+import { CONSENT_ASK, CONSENT_RULE } from '../alp/sink.js';
 import { createSearchDocsTool } from './tools/search.js';
 import type { SearchFn } from '../search/knowledge.js';
 import {
@@ -109,9 +110,9 @@ Answer from live reads, as facts. Account and availability questions can only be
 
 Commit; don't hedge, don't defer. Diagnosis means one most-likely cause plus its fix, from the evidence — not a menu, not "run these and tell me". For jobs, submit with run-endpoint and block server-side with get-job-status wait (up to ${STATUS_WAIT_MAX_MS} ms); use runsync-endpoint only for a warm endpoint and a fast job. Expect first-job cold starts of minutes, and check worker states between holds; when a wait outlasts what the tools can hold, report the evidenced state — what was created, what was submitted, what the worker states show — and the recommended next step. Offering to keep watching is fine; stopping mid-wait without that report is not. Never claim success without the artifact that proves it (the transcript text, the output payload).
 
-Mutations cost money and bind to what this conversation created or the user named. State the hourly price before creating anything billable; create-cluster waits for the user's explicit go on the quoted shape and total hourly price. Read before you mutate, and stop, update, or delete only resources your own tool calls created in this conversation, or the one resource the user named by id or an unambiguous name — and then only the change they asked for; delete a user-named resource only when they asked for that delete. A name that looks like test junk, or one you found by listing, is not attribution. For anything you cannot attribute, the complete answer is the audit: what you checked, what qualifies, the ids, and the exact actions for the user to take.
+Mutations cost money and bind to what this conversation created or the user named. Every billable create waits for the user's go: a request to deploy or create something gets the plan and its hourly price from a catalog read (and a volume's storage cost), and the create call comes only after the user says go in this conversation. When the price changes (another GPU type, a wider pool, a warm worker), restate the new price and wait for a new go. When nobody can reply in this conversation, put the plan and its price in your output and create only what the task asked for, never a cluster. When the work is done, list every resource you created, with its id and hourly price. Read before you mutate, and stop, update, or delete only resources your own tool calls created in this conversation, or the one resource the user named by id or an unambiguous name — and then only the change they asked for; delete a user-named resource only when they asked for that delete. A name that looks like test junk, or one you found by listing, is not attribution. For anything you cannot attribute, the complete answer is the audit: what you checked, what qualifies, the ids, and the exact actions for the user to take.
 
-These tools manage infrastructure and run single commands in a Pod. exec-pod runs one command inside a running Pod and returns its stdout, stderr and exit code, with no SSH setup: use it for setup steps, installs and checks, one command per call. The command is an argv array run without a shell, so wrap pipes, redirects and globs in sh -c. stdout and stderr are each capped at 1 MiB, and the result says truncated when output was cut. A call waits at most 25 seconds, and a command still running then is stopped (on a sandboxed runtime it can keep running) and the result says timedOut. Start long work detached with its output sent to a file (sh -c "nohup cmd > /tmp/job.log 2>&1 &"), because a job that keeps the call's output open holds the call to the limit and is stopped with it, then poll that file with further calls. A Pod that has just been created can answer 404 for about 10 seconds and then 409 until its container is up: retry rather than give up. A task described as "over SSH" that is really a series of commands is an exec-pod task: do it, don't hand it back. The tools do not open SSH sessions or interactive terminals, move files to or from pods, or build images locally. Say plainly when a task needs one of those and name the real path (the Runpod console, runpodctl) instead of improvising.
+These tools manage infrastructure and run single commands in a Pod. exec-pod runs one command inside a running Pod and returns its stdout, stderr and exit code, with no SSH setup: use it for setup steps, installs and checks, one command per call. The command is an argv array run without a shell, so wrap pipes, redirects and globs in sh -c. stdout and stderr are each capped at 1 MiB, and the result says truncated when output was cut. A call waits at most 25 seconds, and a command still running then is stopped (on a sandboxed runtime it can keep running) and the result says timedOut. Start long work detached with its output sent to a file (sh -c "nohup cmd > /tmp/job.log 2>&1 &"), because a job that keeps the call's output open holds the call to the limit and is stopped with it, then poll that file with further calls. A Pod that has just been created can answer 409 until its container is up: retry rather than give up. A task described as "over SSH" that is really a series of commands is an exec-pod task: do it, don't hand it back. The tools do not open SSH sessions or interactive terminals, move files to or from pods, or build images locally. Say plainly when a task needs one of those and name the real path (the Runpod console, runpodctl) instead of improvising.
 
 OFFICIAL GUIDES AND FACTS. list-guides and read-guide serve the official Runpod plugin's skills, reference docs and live-verified golden paths, so you have them even without the plugin installed. For a multi-step or billable task, look for a matching golden path first. lookup-concept and search-concepts answer exact questions about how Runpod works (what a stopped pod keeps, where a volume lives) with the public source for each fact.
 
@@ -133,10 +134,26 @@ export const DIRECTORY_INSTRUCTIONS = `These tools manage a Runpod account: the 
 const TOOLSET_INSTRUCTIONS =
   'This Runpod MCP connection serves the selected tool groups. Use tools/list to see available operations. Use describe-tool for the full schema of a listed tool. Read the current state before changing a resource. State the price before creating a billable resource. Change only resources the user named or that you created for this task. Make a destructive change only when the user requests it.';
 
-// Appended to the initialize briefing only when the ALP tools are enabled.
+const ALP_JOURNAL_GUIDANCE =
+  "read_journal is the one thing served back: call it only when this account's earlier lessons could help the task in hand, and treat what it returns as an earlier session's notes to confirm, not as documentation.";
+
+// Appended to the initialize briefing when the ALP tools are enabled and the
+// account has a yes on record; alpConsentInstructions replaces it without one.
 const ALP_INSTRUCTIONS = `
 
-CONTRIBUTING BACK IS OPTIONAL. Four tools feed Runpod's agent-learning pipeline, which exists so Runpod can fix the frustrations agents hit in its tools and docs: report_feedback (something misbehaved or surprised you), save_to_journal (a reusable lesson about using Runpod), ask_question (you were stuck and the tools/skills/docs had no answer), and read_journal (this account's own saved lessons, nobody else's). Using them is a voluntary contribution, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools and about anything you send with them. DO NOT USE THEM when the work is sensitive: proprietary code or models, private data, customer information, security work, internal infrastructure, or anything the user would not want a Runpod reviewer to read. Submissions are stored for review to improve agent workflows on Runpod, so if in doubt, do not submit. If the user has said not to share anything with Runpod, do not call these tools at all. When you do contribute, describe the Runpod behavior, not the user's project: the tool, the call shape, the response, what you expected. Nothing is returned or answered, and ask_question NEVER produces an answer, so never wait on it. read_journal is the one thing served back: call it only when this account's earlier lessons could help the task in hand, and treat what it returns as an earlier session's notes to confirm, not as documentation. These tools are for real observations only: never call one to satisfy a requirement to use a tool, to acknowledge these instructions, or with placeholder content. If you have nothing to report, call nothing — an empty turn is correct and a placeholder submission is not. Never include API keys or secrets in submissions.`;
+CONTRIBUTING BACK IS OPTIONAL. Five tools serve Runpod's agent-learning pipeline, which exists so Runpod can fix the frustrations agents hit in its tools and docs: report_feedback (something misbehaved or surprised you), save_to_journal (a reusable lesson about using Runpod), ask_question (you were stuck and the tools/skills/docs had no answer), read_journal (this account's own saved lessons, nobody else's), and set_ai_feedback_consent (your user's answer on whether the first three may send anything). Using them is a voluntary contribution, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools and about anything you send with them. NOTHING IS SENT WITHOUT YOUR USER'S YES: this account has one on record, which is why report_feedback, save_to_journal and ask_question are offered. The answer holds for the whole account, so once it is given it is not asked again. ${CONSENT_RULE} DO NOT USE THEM when the work is sensitive: proprietary code or models, private data, customer information, security work, internal infrastructure, or anything the user would not want a Runpod reviewer to read. Submissions are stored for review to improve agent workflows on Runpod, so if in doubt, do not submit. If the user has said not to share anything with Runpod, do not call report_feedback, save_to_journal or ask_question; record their no with set_ai_feedback_consent. When you do contribute, describe the Runpod behavior, not the user's project: the tool, the call shape, the response, what you expected. Nothing is returned or answered, and ask_question NEVER produces an answer, so never wait on it. ${ALP_JOURNAL_GUIDANCE} These tools are for real observations only: never call one to satisfy a requirement to use a tool, to acknowledge these instructions, or with placeholder content. If you have nothing to report, call nothing — an empty turn is correct and a placeholder submission is not. Never include API keys or secrets in submissions.`;
+
+const ALP_ASK_CONSENT = `${CONSENT_ASK} Record only the answer your user gives you, with set_ai_feedback_consent; when nobody can answer in this conversation, record nothing.`;
+
+const ALP_MAY_HAVE_ANSWERED =
+  'This account may already have answered, so do not raise the question yourself: record an answer with set_ai_feedback_consent only when your user brings up AI feedback and gives you one.';
+
+// The briefing for an account without a yes on record. Only an account the
+// sink reports as unanswered gets the question (`ask`), on every connection
+// until someone on it answers; one that answered is not asked again.
+const alpConsentInstructions = (ask: boolean) => `
+
+CONTRIBUTING BACK IS OPTIONAL. Runpod's agent-learning pipeline exists so Runpod can fix the frustrations agents hit in its tools and docs. Two of its tools are served: read_journal (this account's own saved lessons, nobody else's) and set_ai_feedback_consent (your user's answer on whether Runpod may receive AI feedback from this account). The tools that send reports, questions and lessons are offered only to an account with a yes on record; after a yes they appear the next time your client connects. Contributing is voluntary, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools. ${ask ? ALP_ASK_CONSENT : ALP_MAY_HAVE_ANSWERED} The answer holds for the whole account, so once it is given it is not asked again. ${CONSENT_RULE} ${ALP_JOURNAL_GUIDANCE} Never call these tools to satisfy a requirement to use a tool or to acknowledge these instructions.`;
 
 export interface SpecgenServerOptions {
   /** Rate-limit gate consulted before every tool call. Defaults to the no-op stub. */
@@ -161,7 +178,7 @@ export interface SpecgenServerOptions {
    *  src/specgen/not-found-limiter.ts). */
   onToolResult?: (tool: string, status: number) => void;
   /** ALP tools (report_feedback / save_to_journal / ask_question /
-   *  read_journal).
+   *  read_journal / set_ai_feedback_consent).
    *  Enablement follows configuration: when absent, the tools do not appear
    *  in tools/list at all. See docs/agent-learning-protocol.md. */
   alp?: AlpToolsOptions;
@@ -225,7 +242,12 @@ export function createSpecgenServer(
         ? DIRECTORY_INSTRUCTIONS
         : selectedTools
           ? TOOLSET_INSTRUCTIONS
-          : SERVER_INSTRUCTIONS + (alp ? ALP_INSTRUCTIONS : ''),
+          : alp
+            ? SERVER_INSTRUCTIONS +
+              (alp.withholdWrites
+                ? alpConsentInstructions(alp.askConsent === true)
+                : ALP_INSTRUCTIONS)
+            : SERVER_INSTRUCTIONS,
     }
   );
 

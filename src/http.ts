@@ -3,8 +3,10 @@ import {
   CallToolRequestSchema,
   InitializeRequestSchema,
   JSONRPCMessageSchema,
+  ListToolsRequestSchema,
   type JSONRPCMessage,
 } from '@modelcontextprotocol/sdk/types.js';
+import { readConsent } from './alp/consent-read.js';
 import { createSpecgenServer, responseHoldingTools } from './specgen/server.js';
 import { createToolContext as createSpecgenContext } from './specgen/context.js';
 import { callerId } from './specgen/ops.js';
@@ -343,6 +345,21 @@ const callsResponseHoldingTool = (message: JSONRPCMessage): boolean => {
   return call.success && responseHoldingTools.has(call.data.params.name);
 };
 
+// What a client is offered reaches it on `initialize` (the briefing) and
+// `tools/list` (the tools), so only those requests read consent.
+const offersTools = (message: JSONRPCMessage): boolean =>
+  InitializeRequestSchema.safeParse(message).success ||
+  ListToolsRequestSchema.safeParse(message).success;
+
+// A body this handler could not parse may still be a tools/list the SDK reads
+// itself, so it counts as offering and the write tools stay hidden. A skipped
+// pre-flight skips the body read too, so on a host that does not pre-parse
+// the body a call to a write tool then answers as an unknown tool. No account
+// is resolved there either, so no write tool was offered.
+export function offersToolList(messages: JSONRPCMessage[]): boolean {
+  return messages.length === 0 || messages.some(offersTools);
+}
+
 // The CDN compresses application/json but never text/event-stream, so every
 // request answers as JSON except a call to a tool that holds its response open
 // (CuratedTool.holdsResponse): clients read an SSE body under their long stream
@@ -657,6 +674,18 @@ export async function handleMcpRequest(
     profile === 'default' &&
     !toolset &&
     !analyticsOptedOut(req);
+  // report_feedback, save_to_journal and ask_question are listed only for an
+  // account the sink reports a yes for, and the consent question is offered
+  // only to one it reports as unanswered (src/alp/consent-read.ts). A failed
+  // read or no resolved account gets neither. tools/call reads nothing and
+  // builds all five, so a session that listed them under a yes can call them;
+  // the ingest reads consent again before it forwards a write
+  // (src/alp/ingest.ts).
+  const offering = offersToolList(messages);
+  const consent =
+    alpServed && offering && accountId
+      ? await (opts.readConsent ?? readConsent)(accountId).catch(() => null)
+      : null;
 
   // SPEC-GENERATED SURFACE (feat/specgen-server): the tool set generated from
   // the v2 OpenAPI spec plus its curated overlay, mounted behind this shell's
@@ -707,6 +736,8 @@ export async function handleMcpRequest(
                 String(req.headers['user-agent'] ?? 'unknown')
               ),
               harnessSource: 'user_agent' as const,
+              withholdWrites: offering && consent !== 'yes',
+              askConsent: consent === 'unanswered',
             },
           }
         : {}),

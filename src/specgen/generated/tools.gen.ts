@@ -473,7 +473,7 @@ export const generatedTools: GeneratedTool[] = [
           required: ['volumeId', 'path'],
           additionalProperties: false,
           description:
-            'Reference to a NetworkVolume. Custom paths are honored at runtime on both GPU and CPU pods. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+            'Reference to a network volume. Custom paths are honored at runtime on both GPU and CPU pods.',
           properties: {
             volumeId: {
               type: 'string',
@@ -1151,6 +1151,7 @@ export const generatedTools: GeneratedTool[] = [
       idempotentHint: false,
       openWorldHint: true,
     },
+    schemaOnDemand: true,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1887,8 +1888,7 @@ export const generatedTools: GeneratedTool[] = [
           type: 'object',
           required: ['volumeId'],
           additionalProperties: false,
-          description:
-            'Reference to an ExternalVolume. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+          description: 'Reference to an external volume.',
           properties: {
             volumeId: {
               type: 'string',
@@ -1908,7 +1908,7 @@ export const generatedTools: GeneratedTool[] = [
           required: ['volumeId'],
           additionalProperties: false,
           description:
-            'Reference to a GlobalVolume. Usage-billed, so it has no size. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+            'Reference to a global volume. Usage-billed, so it has no size.',
           properties: {
             volumeId: {
               type: 'string',
@@ -1925,7 +1925,7 @@ export const generatedTools: GeneratedTool[] = [
         },
         Mounts: {
           description:
-            "Storage mounts for the pod: `persistent` (size + path) excludes both `network` and `global`; `network` (volumeId + path) and `global` (volumeId, optional path) take one entry each and can be combined. Every entry needs its full shape. On update, omit the field to leave the mounts as they are; the mount kind and a volume's volumeId cannot change, and mounts cannot be cleared.",
+            "Storage mounts for the pod: `persistent` (size + path) excludes every volume kind; `network` (volumeId + path) takes up to 4 entries; `global` and `external` (volumeId, optional path) take one entry each, exclude each other, and combine with `network`. Each volume is listed once and mount paths must not overlap. After creation, `update-pod`'s `mounts` field mounts, moves or unmounts volumes.",
           allOf: [
             {
               $ref: '#/$defs/BaseMounts',
@@ -1970,7 +1970,7 @@ export const generatedTools: GeneratedTool[] = [
           required: ['volumeId', 'path'],
           additionalProperties: false,
           description:
-            'Reference to a NetworkVolume. Custom paths are honored at runtime on both GPU and CPU pods. On a pod, the volume can be mounted, moved, or unmounted after creation (see `UpdatePodMounts`).',
+            'Reference to a network volume. Custom paths are honored at runtime on both GPU and CPU pods.',
           properties: {
             volumeId: {
               type: 'string',
@@ -3150,9 +3150,9 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Run a command in a Pod',
     operationId: 'execPod',
     description:
-      'Run one command inside a running Pod\'s container and get stdout, stderr and the exit code back. No SSH key, public IP or exposed port is needed. command is an argv array run without a shell: pass ["sh", "-c", "..."] for pipes, redirects, globs or &&. One call waits at most timeoutSeconds (1-25, default 20). timedOut true means the call stopped waiting, NOT that the command stopped: it keeps running in the container. For anything longer (model downloads, pip installs, builds), start it in the background and log to a file, e.g. ["sh", "-c", "nohup wget -c -O /workspace/m.safetensors URL > /tmp/dl.log 2>&1 &"], then check progress with later calls (ls -la, du -h, tail /tmp/dl.log). stdout and stderr are each capped at 1 MiB (truncated true). Right after a create, the Pod can answer 404 "Pod not found" for about 10 seconds even with the right id, then 409 while its container starts: retry in about 10 seconds, a few times at most. A Pod that is not running answers 409. A host not yet updated for exec answers 503. Reaches only Pods owned by the API key\'s own account. Commands can change or delete data in the Pod: run write commands only for what the user asked.',
+      'Run one command inside a running Pod\'s container and get stdout, stderr and the exit code back. No SSH key, public IP or exposed port is needed. command is an argv array run without a shell: pass ["sh", "-c", "..."] for pipes, redirects, globs or &&. One call waits at most timeoutSeconds (1-25, default 20). A command still running then is stopped and the result says timedOut (processes it started can keep running, and on a Pod with a sandboxed runtime so does the command): never count on a command outliving its call. The stop can also fail, and timedOut does not say so: before repeating a command that is not safe to run twice, check that it is no longer running, e.g. with ps in a later call. For anything longer (model downloads, pip installs, builds), start it detached and log to a file, e.g. ["sh", "-c", "nohup wget -c -O /workspace/m.safetensors URL > /tmp/dl.log 2>&1 &"] or tmux new-session -d where the image has tmux, then check progress with later calls (ls -la, du -h, tail /tmp/dl.log). stdout and stderr are each capped at 1 MiB (truncated true). Right after a create, the Pod can answer 409 "Pod container is starting" while its container starts, even once get-pod says RUNNING: retry in about 10 seconds, a few times at most. A Pod that is not running answers 409 "Pod is not running". A host not yet updated for exec answers 503. Reaches only Pods owned by the API key\'s own account. Commands can change or delete data in the Pod: run write commands only for what the user asked.',
     directoryDescription:
-      "Run one command inside a running Pod's container and return stdout, stderr and the exit code. The command is an argv array run without a shell. One call waits at most timeoutSeconds (1-25, default 20); a command still running then keeps running in the container, and the result says timedOut. stdout and stderr are each capped at 1 MiB. A Pod that is not running answers 409, and a host not yet updated for exec answers 503. Reaches only Pods owned by the caller's own account. The command can change or delete data in the Pod.",
+      'Run one command inside a running Pod\'s container and return stdout, stderr and the exit code. The command is an argv array run without a shell. One call waits at most timeoutSeconds (1-25, default 20); a command still running then is stopped (processes it started, and on a Pod with a sandboxed runtime the command itself, can keep running), and the result says timedOut. The stop can also fail, and timedOut does not say so: the command can still be running when the next call starts, and repeating it then runs two copies at once; ps in a later call shows whether it is still running. A process the command starts in the background, with nohup or in a detached tmux session, keeps running after the call returns. stdout and stderr are each capped at 1 MiB. A Pod whose container is still starting, which can last past the Pod reporting RUNNING, answers 409 "Pod container is starting, retry shortly". A Pod that is not running also answers 409, and a host not yet updated for exec answers 503. Reaches only Pods owned by the caller\'s own account. The command can change or delete data in the Pod.',
     method: 'POST',
     path: '/v2/pods/{id}/exec',
     params: [
@@ -7910,7 +7910,7 @@ export const generatedTools: GeneratedTool[] = [
     annotations: {
       readOnlyHint: false,
       destructiveHint: false,
-      idempotentHint: false,
+      idempotentHint: true,
       openWorldHint: true,
     },
     inputSchema: {
@@ -7965,10 +7965,11 @@ export const generatedTools: GeneratedTool[] = [
     hasBody: true,
     annotations: {
       readOnlyHint: false,
-      destructiveHint: false,
+      destructiveHint: true,
       idempotentHint: true,
       openWorldHint: true,
     },
+    schemaOnDemand: true,
     inputSchema: {
       type: 'object',
       properties: {
@@ -7978,6 +7979,7 @@ export const generatedTools: GeneratedTool[] = [
         },
         body: {
           $ref: '#/$defs/UpdateExternalVolumeAuthenticationRequest',
+          type: 'object',
         },
       },
       required: ['id', 'body'],

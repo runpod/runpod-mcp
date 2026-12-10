@@ -1,5 +1,54 @@
 # @runpod/mcp-server
 
+## 6.2.0
+
+### Minor Changes
+
+- 649e7b6: AI feedback is stored only after the user says yes, and once the account has answered the question is not asked again. Until the account has a yes on record, the hosted server leaves `report_feedback`, `save_to_journal` and `ask_question` out of `initialize` and `tools/list`; while the account has not answered, its briefing and the `set_ai_feedback_consent` description carry the question for the user. A write without a yes on record is not forwarded to the sink, and the sink checks again before it stores anything. The new `set_ai_feedback_consent` tool records the answer, which the hosted server keeps per account with how it arrived. A yes can be withdrawn with a no, and a no from anyone on the account stops AI feedback for the whole account; a later yes does not undo it. A write or an answer whose reply is lost or cannot be read is reported as unconfirmed, not as unsaved, since the store may have kept it.
+
+  For integrators of `@runpod/mcp-server/hosted`: `handleMcpRequest` reads the account's consent from the sink's `/alp/consent-read` route on `initialize` and `tools/list` (up to 2.5 s), and `handleAlpSubmit` reads it before it forwards a write, so deploy that route first; until it is live, no account is offered the three tools and no write is forwarded. The sink now replies to a write without a yes on record with the account's consent instead of an id, `handleAlpConsent` is exported for `POST /api/alp/consent`, and `@runpod/mcp-server/alp` exports `CONSENT_ANSWERS`, `CONSENT_SOURCES`, `isConsentAnswer` and `isConsentSource` for the sink.
+
+### Patch Changes
+
+- 15a92bd: `exec-pod` and the server instructions no longer say that a Pod that was just created can answer `404` for about 10 seconds before `409` "Pod container is starting": a Pod whose container is starting answers `409` from the start.
+- 5f8e537: Correct the storage mount descriptions in `create-pod` and `create-cluster`. They said a Pod takes one network volume and that its mounts cannot change after creation; a Pod takes up to four network volumes plus one global or external volume, and `update-pod`'s `mounts` field mounts, moves or unmounts them. The volume references no longer point at `UpdatePodMounts`, a schema those tools do not carry.
+
+## 6.1.0
+
+### Minor Changes
+
+- 134b602: The `initialize` briefing now has the agent wait for the user's go before any billable create, restate the price when it changes, and list what it created when the work is done. Until now only `create-cluster` waited for a go, and other creates needed only the hourly price stated first. With nobody to reply, such as a scheduled or headless run, the agent puts the plan and its price in its output, creates only what the task asked for, and never creates a cluster.
+
+## 6.0.1
+
+### Patch Changes
+
+- d52137f: Fix external-volume request schemas and approval hints. Load the full credential schemas on demand. Omit external-volume tools from the app directory to protect stored storage credentials.
+
+## 6.0.0
+
+### Major Changes
+
+- 8994cff: Tool results are now compact JSON instead of JSON indented by two spaces. A result under its size cap costs about 13 to 19% fewer tokens on Claude Haiku 5.5 (measured on two results; see the PR for the full breakdown). A list page that reaches the 24,000-byte budget, which measures the text as sent, holds more rows instead: about a fifth more on flat lists such as `list-guides`, more on nested rows such as Pods, so walking a long list takes fewer calls. Set `MCP_PRETTY_RESPONSES=true` to switch back to indented JSON.
+
+  One change keeps agents paging correctly on compact results: `pagination.nextCursor` is now masked, so decoding it shows no readable fields; some models had rebuilt readable cursors instead of copying them. The connect instructions say to pass `nextCursor` exactly as returned. Text results such as READMEs are unchanged.
+
+  Breaking: a `nextCursor` issued before this update is rejected with `invalid_cursor` (the error's hint says to omit `cursor` and start from the first page) — a one-time break for any walk in flight across the upgrade, including on the hosted server while old and new instances run side by side during a deploy.
+
+### Minor Changes
+
+- 610c6dc: `X-Runpod-Analytics: off` now also turns off AI feedback on the hosted server. With the header, `report_feedback`, `save_to_journal`, `ask_question` and `read_journal` are not listed, a call to one answers as an unknown tool, and the `initialize` briefing does not describe them. A client that already sends the header for analytics loses `read_journal`, its own account's lessons, as well. Without it, the briefing now says agents are free to tell their user about these tools and what they send with them, and neither the briefing nor the `read_journal` description asks for a journal read at the start of every task.
+- 59f6feb: Update `@runpod/typescript-api-sdk` from ^0.10.0 to ^2.0.0 and regenerate the tools from its v2 OpenAPI spec.
+  Update `@runpod/plugin-knowledge` from 2.4.1 to 2.4.4, so `list-guides` and `read-guide` serve the latest plugin guides.
+
+  Update run: https://github.com/runpod/runpod-mcp/actions/runs/47790586334
+
+### Patch Changes
+
+- 8094adc: Three recovery hints in failed tool results now point the agent the right way. A 408 on a create, update, delete or job submission is reported as possibly applied (`outcome_unknown`), like a 5xx, so the agent checks before resubmitting instead of risking a duplicate. A `deploy-hub-repo` whose catalog read fails, before anything is deployed, is no longer reported as possibly applied, so the agent can retry it. Calling a tool name the server does not serve now returns close tool-name suggestions instead of advice to verify a resource id.
+- 1115d89: `exec-pod` now says that a command still running at `timeoutSeconds` is stopped (on a Pod with a sandboxed runtime it keeps running), so longer work has to be started detached, with `nohup` or in a detached `tmux` session, and its output logged to a file. Because the stop can fail without `timedOut` saying so, it says to check that a command that is not safe to run twice is no longer running, for example with `ps`, before repeating it. It also says that a Pod whose container is still starting answers `409` "Pod container is starting", even once the Pod reports `RUNNING`, and that the call should be retried shortly.
+- ee6dc4d: Server instructions now point agents at `exec-pod` for running commands in a Pod. The old line said the tools manage infrastructure only and do not do SSH sessions, which predates `exec-pod` and led agents to hand command-only setup tasks back to the user. The new text also states the call limits: argv without a shell, 1 MiB per output stream, a 25-second wait (a timed-out command is stopped, except on a sandboxed runtime), and a 409 while the container starts. Interactive SSH sessions, terminals, file transfer and local image builds are still named as out of scope.
+
 ## 5.1.0
 
 ### Minor Changes
