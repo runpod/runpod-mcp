@@ -38,7 +38,7 @@ import { serializeResult } from './serialize.js';
 import { getCapacity } from './tools/capacity.js';
 import { setEndpointGpus } from './tools/endpoint-gpus.js';
 import { hubTools } from './tools/hub.js';
-import { jobTools } from './tools/jobs.js';
+import { deductFromRunsyncWait, jobTools } from './tools/jobs.js';
 import { listEndpoints } from './tools/list-endpoints.js';
 import { listTemplates } from './tools/list-templates.js';
 import { logTools } from './tools/logs.js';
@@ -433,20 +433,27 @@ export function createSpecgenServer(
     }
     // The directory profile does not run hosted image, video or audio models,
     // whether the job is new or a retry of an earlier one.
-    const mediaRejected =
+    const gated =
       directory &&
       !rejected &&
       !schemaRejected &&
-      HOSTED_MODEL_GATED_TOOLS.has(request.params.name)
-        ? await refuseNonTextPublicEndpoint(ctx, args.endpointId)
-        : null;
+      HOSTED_MODEL_GATED_TOOLS.has(request.params.name);
+    const gateStartedAt = Date.now();
+    const mediaRejected = gated
+      ? await refuseNonTextPublicEndpoint(ctx, args.endpointId)
+      : null;
+    // The lookup's time comes out of a runsync hold, not on top of it.
+    const handlerArgs =
+      gated && request.params.name === 'runsync-endpoint'
+        ? deductFromRunsyncWait(curatedArgs, Date.now() - gateStartedAt)
+        : curatedArgs;
     const result =
       rejected ??
       schemaRejected ??
       mediaRejected ??
       (await runTool(() =>
         curated
-          ? curated.handler(ctx, curatedArgs)
+          ? curated.handler(ctx, handlerArgs)
           : dispatchTool(generated, request.params.name, args)
       ));
     logToolCall({

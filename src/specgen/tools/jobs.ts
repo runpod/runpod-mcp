@@ -481,6 +481,25 @@ export const runEndpoint: CuratedTool = {
     }),
 };
 
+/** runsync-endpoint arguments with `elapsedMs` taken off the wait. The hosted
+ *  server answers inside one gateway deadline, so time a check spent before
+ *  the handler ran (the directory profile's catalog lookup) comes out of the
+ *  hold, never on top of it. Off the hosted server nothing changes. */
+export function deductFromRunsyncWait(
+  args: Record<string, unknown>,
+  elapsedMs: number,
+  hosted = HOSTED
+): Record<string, unknown> {
+  if (!hosted || elapsedMs <= 0) return args;
+  // A wait the handler will reject is left for it to report.
+  if (args.wait !== undefined && validateWait(args.wait)) return args;
+  const requested = Math.min(
+    (args.wait as number | undefined) ?? HTTP_LONG_POLL_BUDGET_MS,
+    HTTP_LONG_POLL_BUDGET_MS
+  );
+  return { ...args, wait: Math.max(1000, requested - Math.ceil(elapsedMs)) };
+}
+
 export const runsyncEndpoint: CuratedTool = {
   name: 'runsync-endpoint',
   title: 'Run Serverless job and wait',

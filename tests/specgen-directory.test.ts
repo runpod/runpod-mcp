@@ -26,10 +26,16 @@ import {
 } from '#src/specgen/profile';
 import { REDACTED, redactSecretEnv } from '#src/specgen/redact';
 import {
+  listPublicEndpoints,
+  listPublicEndpointsTextOnly,
   NON_TEXT_PUBLIC_ENDPOINT_ERROR,
   NON_TEXT_PUBLIC_ENDPOINT_HINT,
   resetPublicEndpointCache,
 } from '#src/specgen/tools/public-endpoints';
+import {
+  deductFromRunsyncWait,
+  HTTP_LONG_POLL_BUDGET_MS,
+} from '#src/specgen/tools/jobs';
 
 const ALP = {
   alp: {
@@ -74,9 +80,15 @@ test('directory profile: no ALP, guide or describe tools, and full schemas', asy
   // Every tool is listed with its complete schema, never a call shape, less
   // only the inputs it omits.
   for (const tool of tools) {
-    const source = [...curatedTools, ...generatedTools].find(
-      (candidate) => candidate.name === tool.name
-    );
+    // The directory serves its own variant of the Public Endpoint catalog.
+    const source = [
+      ...curatedTools.map((candidate) =>
+        candidate === listPublicEndpoints
+          ? listPublicEndpointsTextOnly
+          : candidate
+      ),
+      ...generatedTools,
+    ].find((candidate) => candidate.name === tool.name);
     if (!source) continue;
     const omitted = directoryOmittedInputs(tool.name);
     const properties = { ...(source.inputSchema.properties as object) };
@@ -473,13 +485,17 @@ const CATALOG = [
   ['audio-model', 'audio', true],
   ['offline-video-model', 'video', false],
   ['unlabelled-model', undefined, true],
+  // Metadata is free-form JSON: a non-string modality is not a text model.
+  ['numeric-modality-model', 7, true],
 ].map(([aiApiId, source, isLive]) => ({
   id: `cfg-${aiApiId}`,
   aiApiId,
   modelName: aiApiId,
   displayName: aiApiId,
   description: null,
-  metadata: JSON.stringify(source ? { source, owner: 'runpod' } : {}),
+  metadata: JSON.stringify(
+    source === undefined ? {} : { source, owner: 'runpod' }
+  ),
   isLive,
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z',
@@ -496,7 +512,8 @@ const CATALOG_DOWN = () => new Response('upstream down', { status: 502 });
  *  recorded and answered as a submitted job. */
 function stubRunpod(
   t: { after: (fn: () => void) => void },
-  catalog: () => Response = CATALOG_UP
+  catalog: () => Response | Promise<Response> = CATALOG_UP,
+  catalogWaitMs?: number
 ) {
   const state = { submitted: [] as string[], catalogCalls: 0, catalog };
   const real = globalThis.fetch;
@@ -511,7 +528,7 @@ function stubRunpod(
     state.submitted.push(url);
     return Response.json({ id: 'job-1', status: 'IN_QUEUE' });
   }) as Fetch;
-  resetPublicEndpointCache();
+  resetPublicEndpointCache(catalogWaitMs);
   t.after(() => {
     globalThis.fetch = real;
     resetPublicEndpointCache();
@@ -555,7 +572,15 @@ test('directory profile lists text Public Endpoints only', async (t) => {
   const tool = tools.find((entry) => entry.name === 'list-public-endpoints');
   const properties = (tool?.inputSchema.properties ?? {}) as object;
   assert.ok(!('modality' in properties), 'no modality filter to offer');
-  assert.doesNotMatch(tool?.description ?? '', /image|video|audio/i);
+  assert.doesNotMatch(JSON.stringify(tool), /image|video|audio|flux/i);
+
+  // The default surface keeps its media filter and search examples.
+  const defaults = listPublicEndpoints.inputSchema.properties as Record<
+    string,
+    { description: string }
+  >;
+  assert.ok('modality' in defaults);
+  assert.match(defaults.searchTerm.description, /'video', 'flux'/);
 });
 
 const JOB_TOOLS: [string, Record<string, unknown>][] = [
@@ -574,6 +599,7 @@ test('directory profile refuses jobs and retries on hosted image, video and audi
       'audio-model',
       'offline-video-model',
       'unlabelled-model',
+      'numeric-modality-model',
       'VIDEO-MODEL',
     ]) {
       const refused = await call(directory, name, { endpointId, ...rest });
@@ -675,4 +701,47 @@ test('concurrent directory job calls share one catalog request', async (t) => {
   assert.equal(state.catalogCalls, 1);
   assert.equal(results.filter((result) => result.isError).length, 10);
   assert.equal(state.submitted.length, 10);
+});
+
+test('a slow catalog does not add to the hosted runsync hold', async (t) => {
+  // Time the catalog check took comes out of the wait, on the hosted server.
+  const budget = HTTP_LONG_POLL_BUDGET_MS;
+  const hosted = (args: Record<string, unknown>, elapsedMs: number) =>
+    deductFromRunsyncWait(args, elapsedMs, true).wait;
+  assert.equal(hosted({}, 8_000), budget - 8_000);
+  assert.equal(hosted({ wait: 20_000 }, 8_000), 12_000);
+  assert.equal(hosted({ wait: 300_000 }, 8_000), budget - 8_000);
+  assert.equal(hosted({ wait: 2_000 }, 8_000), 1_000, 'never below the floor');
+  assert.equal(hosted({ wait: 'soon' }, 8_000), 'soon', 'left for the handler');
+  assert.equal(hosted({}, 0), undefined, 'no check, no change');
+  assert.equal(deductFromRunsyncWait({}, 8_000, false).wait, undefined);
+
+  // And the check itself gives up on a catalog that does not answer in time.
+  let release: (response: Response) => void = () => {};
+  const state = stubRunpod(
+    t,
+    () => new Promise<Response>((resolve) => (release = resolve)),
+    20
+  );
+  const directory = await connect({ profile: 'directory' });
+  const startedAt = Date.now();
+  const refused = await call(directory, 'runsync-endpoint', {
+    endpointId: 'abc123ownendpoint',
+    input: {},
+  });
+  assert.ok(refused.isError);
+  assert.match(refused.text, /Nothing was sent to Runpod/);
+  assert.ok(Date.now() - startedAt < 2_000, 'did not wait for the catalog');
+  assert.equal(state.submitted.length, 0);
+
+  // The refresh it started finishes for the next caller.
+  release(CATALOG_UP());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const ran = await call(directory, 'runsync-endpoint', {
+    endpointId: 'abc123ownendpoint',
+    input: {},
+  });
+  await directory.close();
+  assert.ok(!ran.isError, ran.text);
+  assert.equal(state.catalogCalls, 1);
 });

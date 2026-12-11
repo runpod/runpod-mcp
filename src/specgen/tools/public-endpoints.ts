@@ -90,18 +90,30 @@ async function fetchCatalog(ctx: ToolContext): Promise<CatalogEntry[]> {
 // says so: an entry with a new or missing modality is treated as not text.
 const TEXT_MODALITY = 'language';
 
+// `metadata` is JSON from the catalog, so `source` can be any type.
 function isTextModel(meta: PublicEndpointMetadata): boolean {
-  return (meta.source ?? '').toLowerCase() === TEXT_MODALITY;
+  const source: unknown = meta.source;
+  return typeof source === 'string' && source.toLowerCase() === TEXT_MODALITY;
 }
 
 const NON_TEXT_CACHE_TTL_MS = 5 * 60_000;
+// How long one job call waits for a catalog refresh. The hosted server answers
+// inside a 60-second gateway deadline and a job tool can hold up to 45 of it,
+// so the check is kept well inside the rest. A refresh that takes longer keeps
+// running for the next caller; this one decides on the copy it has.
+const CATALOG_WAIT_DEFAULT_MS = 8_000;
+let catalogWaitMs = CATALOG_WAIT_DEFAULT_MS;
 let nonTextCache: { ids: Set<string>; fetchedAt: number } | undefined;
 let nonTextRefresh: Promise<void> | undefined;
 
-/** Test seam: forget the cached catalog and any refresh under way. */
-export function resetPublicEndpointCache(): void {
+/** Test seam: forget the cached catalog and any refresh under way, and set
+ *  how long a call waits for a refresh. */
+export function resetPublicEndpointCache(
+  waitMs = CATALOG_WAIT_DEFAULT_MS
+): void {
   nonTextCache = undefined;
   nonTextRefresh = undefined;
+  catalogWaitMs = waitMs;
 }
 
 // Ids of every Public Endpoint that is not a text model, live or not. The
@@ -134,7 +146,14 @@ async function nonTextEndpointIds(
     .finally(() => {
       nonTextRefresh = undefined;
     });
-  await nonTextRefresh;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    nonTextRefresh,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, catalogWaitMs);
+    }),
+  ]);
+  clearTimeout(timer);
   return nonTextCache?.ids;
 }
 
@@ -194,8 +213,9 @@ function createListPublicEndpoints(textOnly: boolean): CuratedTool {
         ...listPaginationProperties(),
         searchTerm: {
           type: 'string',
-          description:
-            "Case-insensitive search across display name, model name, endpoint id, description, owner, and tag (e.g. 'kimi', 'qwen')",
+          description: textOnly
+            ? "Case-insensitive search across display name, model name, endpoint id, description, owner, and tag (e.g. 'kimi', 'qwen')"
+            : "Case-insensitive search across display name, model name, endpoint id, description, owner, and tag (e.g. 'kimi', 'video', 'flux')",
         },
         modality: {
           type: 'string',
