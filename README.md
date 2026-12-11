@@ -4,6 +4,8 @@ The official Runpod Model Context Protocol (MCP) server. It lets MCP clients suc
 
 **We host it for you at [`https://mcp.runpod.io/`](https://mcp.runpod.io/)** — point your client at that URL and sign in with Runpod. Nothing to install, no API key on disk. Or run it locally from npm as [`@runpod/mcp-server`](https://www.npmjs.com/package/@runpod/mcp-server).
 
+Want fewer tools in your MCP client? [Choose a tool group for Pods, Serverless, or storage](docs/configuration.md#tool-groups).
+
 ## Quick start
 
 The guided installer detects the clients you have installed, asks which to configure, and writes the config for you:
