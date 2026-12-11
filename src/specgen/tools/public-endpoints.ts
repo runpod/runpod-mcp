@@ -96,45 +96,59 @@ function isTextModel(meta: PublicEndpointMetadata): boolean {
 
 const NON_TEXT_CACHE_TTL_MS = 5 * 60_000;
 let nonTextCache: { ids: Set<string>; fetchedAt: number } | undefined;
+let nonTextRefresh: Promise<void> | undefined;
 
-/** Test seam: forget the cached catalog. */
+/** Test seam: forget the cached catalog and any refresh under way. */
 export function resetPublicEndpointCache(): void {
   nonTextCache = undefined;
+  nonTextRefresh = undefined;
 }
 
 // Ids of every Public Endpoint that is not a text model, live or not. The
 // catalog is public and the same for every caller, so one copy is shared and
-// refreshed every few minutes. When a refresh fails the last copy is kept:
+// refreshed every few minutes. Callers that arrive while a refresh is under
+// way wait for that one request. When a refresh fails the last copy is kept:
 // a model that was refused a moment ago is still refused.
 async function nonTextEndpointIds(
   ctx: ToolContext
 ): Promise<Set<string> | undefined> {
-  const now = Date.now();
-  if (nonTextCache && now - nonTextCache.fetchedAt < NON_TEXT_CACHE_TTL_MS)
+  if (
+    nonTextCache &&
+    Date.now() - nonTextCache.fetchedAt < NON_TEXT_CACHE_TTL_MS
+  )
     return nonTextCache.ids;
-  try {
-    const catalog = await fetchCatalog(ctx);
-    nonTextCache = {
-      ids: new Set(
-        catalog
-          .filter(({ meta }) => !isTextModel(meta))
-          .map(({ config }) => config.aiApiId.toLowerCase())
-      ),
-      fetchedAt: now,
-    };
-  } catch {
-    // Keep the stale copy, if there is one.
-  }
+  nonTextRefresh ??= fetchCatalog(ctx)
+    .then((catalog) => {
+      nonTextCache = {
+        ids: new Set(
+          catalog
+            .filter(({ meta }) => !isTextModel(meta))
+            .map(({ config }) => config.aiApiId.toLowerCase())
+        ),
+        fetchedAt: Date.now(),
+      };
+    })
+    .catch(() => {
+      // Keep the stale copy, if there is one.
+    })
+    .finally(() => {
+      nonTextRefresh = undefined;
+    });
+  await nonTextRefresh;
   return nonTextCache?.ids;
 }
 
 export const NON_TEXT_PUBLIC_ENDPOINT_ERROR =
   "This server doesn't run Runpod's hosted image, video or audio models. It runs hosted text models and your own Serverless endpoints.";
 
-/** The directory profile's gate on job submission: a refusal when
+export const NON_TEXT_PUBLIC_ENDPOINT_HINT =
+  'Use a hosted text model, or one of your own Serverless endpoints.';
+
+/** The directory profile's gate on job submission and retry: a refusal when
  *  `endpointId` names a hosted image, video or audio model, otherwise null.
  *  With no catalog to check against (the first fetch failed), the job is
- *  refused as well, with a status that says to retry. */
+ *  refused as well, with a status that says to retry. Both refusals happen
+ *  before any request to Runpod, so they carry `beforeEffect`. */
 export async function refuseNonTextPublicEndpoint(
   ctx: ToolContext,
   endpointId: unknown
@@ -145,16 +159,22 @@ export async function refuseNonTextPublicEndpoint(
     return {
       ok: false,
       status: 503,
+      beforeEffect: true,
       payload: {
         error:
-          "Couldn't load the Public Endpoint catalog to check this endpoint. Nothing was submitted. Retry in a moment.",
+          "Couldn't load the Public Endpoint catalog to check this endpoint. Nothing was sent to Runpod.",
+        hint: 'Retry the same call in a moment.',
       },
     };
   return ids.has(endpointId.toLowerCase())
     ? {
         ok: false,
         status: 403,
-        payload: { error: NON_TEXT_PUBLIC_ENDPOINT_ERROR },
+        beforeEffect: true,
+        payload: {
+          error: NON_TEXT_PUBLIC_ENDPOINT_ERROR,
+          hint: NON_TEXT_PUBLIC_ENDPOINT_HINT,
+        },
       }
     : null;
 }

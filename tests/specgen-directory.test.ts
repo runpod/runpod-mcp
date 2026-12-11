@@ -27,6 +27,7 @@ import {
 import { REDACTED, redactSecretEnv } from '#src/specgen/redact';
 import {
   NON_TEXT_PUBLIC_ENDPOINT_ERROR,
+  NON_TEXT_PUBLIC_ENDPOINT_HINT,
   resetPublicEndpointCache,
 } from '#src/specgen/tools/public-endpoints';
 
@@ -486,20 +487,28 @@ const CATALOG = [
 
 type Fetch = typeof globalThis.fetch;
 
+const CATALOG_UP = () =>
+  Response.json({ data: { allAiApiPublicConfigs: CATALOG } });
+const CATALOG_DOWN = () => new Response('upstream down', { status: 502 });
+
 /** Replace global fetch for one test. GraphQL gets the catalog (or the
- *  failure `catalog` asks for); every other request is recorded and answered
- *  as a submitted job. */
+ *  failure `state.catalog` asks for) and is counted; every other request is
+ *  recorded and answered as a submitted job. */
 function stubRunpod(
   t: { after: (fn: () => void) => void },
-  catalog: () => Response = () =>
-    Response.json({ data: { allAiApiPublicConfigs: CATALOG } })
+  catalog: () => Response = CATALOG_UP
 ) {
-  const submitted: string[] = [];
+  const state = { submitted: [] as string[], catalogCalls: 0, catalog };
   const real = globalThis.fetch;
   globalThis.fetch = (async (input: Parameters<Fetch>[0]) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.includes('graphql')) return catalog();
-    submitted.push(url);
+    if (url.includes('graphql')) {
+      state.catalogCalls += 1;
+      // Yield, so concurrent callers overlap as they would on the network.
+      await new Promise((resolve) => setImmediate(resolve));
+      return state.catalog();
+    }
+    state.submitted.push(url);
     return Response.json({ id: 'job-1', status: 'IN_QUEUE' });
   }) as Fetch;
   resetPublicEndpointCache();
@@ -507,7 +516,7 @@ function stubRunpod(
     globalThis.fetch = real;
     resetPublicEndpointCache();
   });
-  return submitted;
+  return state;
 }
 
 async function call(
@@ -549,10 +558,16 @@ test('directory profile lists text Public Endpoints only', async (t) => {
   assert.doesNotMatch(tool?.description ?? '', /image|video|audio/i);
 });
 
-test('directory profile refuses jobs on hosted image, video and audio models', async (t) => {
-  const submitted = stubRunpod(t);
+const JOB_TOOLS: [string, Record<string, unknown>][] = [
+  ['run-endpoint', { input: {} }],
+  ['runsync-endpoint', { input: {} }],
+  ['retry-job', { jobId: 'job-1' }],
+];
+
+test('directory profile refuses jobs and retries on hosted image, video and audio models', async (t) => {
+  const state = stubRunpod(t);
   const directory = await connect({ profile: 'directory' });
-  for (const name of ['run-endpoint', 'runsync-endpoint']) {
+  for (const [name, rest] of JOB_TOOLS) {
     for (const endpointId of [
       'image-model',
       'video-model',
@@ -561,48 +576,103 @@ test('directory profile refuses jobs on hosted image, video and audio models', a
       'unlabelled-model',
       'VIDEO-MODEL',
     ]) {
-      const refused = await call(directory, name, { endpointId, input: {} });
+      const refused = await call(directory, name, { endpointId, ...rest });
       assert.ok(refused.isError, `${name} ${endpointId}`);
       assert.ok(refused.text.includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR));
+      // The refusal is a policy of this server, not a permissions problem,
+      // and nothing was sent, so neither generic hint applies.
+      assert.ok(refused.text.includes(NON_TEXT_PUBLIC_ENDPOINT_HINT));
+      assert.doesNotMatch(refused.text, /API key|outcome_unknown/);
     }
   }
-  assert.deepEqual(submitted, [], 'a refused job never reaches Runpod');
+  assert.equal(state.submitted.length, 0, 'a refused job never reaches Runpod');
 
-  for (const endpointId of ['text-model', 'abc123ownendpoint']) {
-    const ran = await call(directory, 'run-endpoint', {
-      endpointId,
-      input: {},
-    });
-    assert.ok(!ran.isError, `${endpointId}: ${ran.text}`);
+  for (const [name, rest] of JOB_TOOLS) {
+    for (const endpointId of ['text-model', 'abc123ownendpoint']) {
+      const ran = await call(directory, name, { endpointId, ...rest });
+      assert.ok(!ran.isError, `${name} ${endpointId}: ${ran.text}`);
+    }
   }
   await directory.close();
-  assert.equal(submitted.length, 2);
-});
-
-test('default profile still runs every Public Endpoint', async (t) => {
-  const submitted = stubRunpod(t);
-  const full = await connect({});
-  const ran = await call(full, 'run-endpoint', {
-    endpointId: 'video-model',
-    input: {},
-  });
-  await full.close();
-  assert.ok(!ran.isError, ran.text);
-  assert.equal(submitted.length, 1);
-});
-
-test('directory profile submits nothing when the catalog cannot be checked', async (t) => {
-  const submitted = stubRunpod(
-    t,
-    () => new Response('upstream down', { status: 502 })
+  assert.equal(state.submitted.length, 6);
+  assert.equal(
+    state.submitted.filter((url) => url.includes('/retry/')).length,
+    2
   );
+});
+
+test('default profile still runs and retries every Public Endpoint', async (t) => {
+  const state = stubRunpod(t);
+  const full = await connect({});
+  for (const [name, rest] of JOB_TOOLS) {
+    const ran = await call(full, name, { endpointId: 'video-model', ...rest });
+    assert.ok(!ran.isError, `${name}: ${ran.text}`);
+  }
+  await full.close();
+  assert.equal(state.submitted.length, 3);
+  assert.equal(state.catalogCalls, 0, 'no catalog lookup off the directory');
+});
+
+test('directory profile sends nothing when the catalog cannot be checked', async (t) => {
+  const state = stubRunpod(t, CATALOG_DOWN);
   const directory = await connect({ profile: 'directory' });
-  const refused = await call(directory, 'run-endpoint', {
-    endpointId: 'abc123ownendpoint',
-    input: {},
-  });
+  for (const [name, rest] of JOB_TOOLS) {
+    const refused = await call(directory, name, {
+      endpointId: 'abc123ownendpoint',
+      ...rest,
+    });
+    assert.ok(refused.isError, name);
+    assert.match(refused.text, /Nothing was sent to Runpod/);
+    assert.match(refused.text, /Retry the same call/);
+    // Nothing ran, so the result must not say a job may have been submitted.
+    assert.doesNotMatch(refused.text, /outcome_unknown|may have/);
+  }
   await directory.close();
-  assert.ok(refused.isError);
-  assert.match(refused.text, /Nothing was submitted/);
-  assert.deepEqual(submitted, []);
+  assert.deepEqual(state.submitted, []);
+});
+
+test('directory profile keeps refusing known media models when a catalog refresh fails', async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const state = stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  const run = (endpointId: string) =>
+    call(directory, 'run-endpoint', { endpointId, input: {} });
+
+  assert.ok((await run('video-model')).isError);
+  assert.equal(state.catalogCalls, 1);
+
+  // Inside the cache window nothing is fetched again.
+  now += 60_000;
+  assert.ok((await run('image-model')).isError);
+  assert.equal(state.catalogCalls, 1);
+
+  // Past it the catalog is down: the last copy still decides.
+  now += 10 * 60_000;
+  state.catalog = CATALOG_DOWN;
+  const { isError: staleRefused, text: staleText } = await run('video-model');
+  assert.ok(staleRefused);
+  assert.ok(staleText.includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR));
+  assert.ok(!(await run('abc123ownendpoint')).isError);
+  assert.ok(!(await run('text-model')).isError);
+  await directory.close();
+  assert.ok(state.catalogCalls > 1, 'a refresh was attempted');
+  assert.equal(state.submitted.length, 2);
+});
+
+test('concurrent directory job calls share one catalog request', async (t) => {
+  const state = stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, index) =>
+      call(directory, 'run-endpoint', {
+        endpointId: index % 2 ? 'video-model' : 'abc123ownendpoint',
+        input: {},
+      })
+    )
+  );
+  await directory.close();
+  assert.equal(state.catalogCalls, 1);
+  assert.equal(results.filter((result) => result.isError).length, 10);
+  assert.equal(state.submitted.length, 10);
 });

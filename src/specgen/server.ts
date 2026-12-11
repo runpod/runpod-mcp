@@ -431,12 +431,13 @@ export function createSpecgenServer(
           };
       }
     }
-    // The directory profile does not run hosted image, video or audio models.
+    // The directory profile does not run hosted image, video or audio models,
+    // whether the job is new or a retry of an earlier one.
     const mediaRejected =
       directory &&
       !rejected &&
       !schemaRejected &&
-      JOB_SUBMISSION_TOOLS.has(request.params.name)
+      HOSTED_MODEL_GATED_TOOLS.has(request.params.name)
         ? await refuseNonTextPublicEndpoint(ctx, args.endpointId)
         : null;
     const result =
@@ -617,6 +618,12 @@ const JOB_OUTCOME_UNKNOWN_HINT =
 const RETRY_JOB_OUTCOME_UNKNOWN_HINT =
   'Runpod may have requeued this Serverless job even though its response failed. Do not retry it again yet. Check get-job-status with the endpoint and job IDs you supplied, or check the Runpod console. If you cannot confirm the outcome, stop and ask the user to verify before retrying.';
 const JOB_SUBMISSION_TOOLS = new Set(['run-endpoint', 'runsync-endpoint']);
+// Tools that start work on an endpoint, which the directory profile checks
+// against the Public Endpoint catalog before they run.
+const HOSTED_MODEL_GATED_TOOLS = new Set([
+  ...JOB_SUBMISSION_TOOLS,
+  'retry-job',
+]);
 
 function withRecoveryHint(
   result: ToolResult,
