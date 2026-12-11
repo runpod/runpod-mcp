@@ -39,9 +39,13 @@ Write the reason as one sentence naming the rule. Reuse the shared reason consta
 Anthropic lists a connector that manages people's own compute, whatever models they run on it. It does not list one that runs Runpod's hosted image, video or audio models (Anthropic 4.B, confirmed by the Directory team on Dec 8, 2026). So on `/directory`:
 
 - `list-public-endpoints` returns text models only, and its `modality` filter is hidden.
-- `run-endpoint`, `runsync-endpoint` and `retry-job` refuse a job whose `endpointId` is a Public Endpoint that is not a text model. The check runs on the server against the Public Endpoint catalog, not on anything the client says about itself. A job on the caller's own Serverless endpoint is not affected.
+- `run-endpoint`, `runsync-endpoint` and `retry-job` refuse a job whose `endpointId` is a Public Endpoint that is not a text model. The check runs on the server against the Public Endpoint catalog, not on anything the client says about itself.
 
-A model counts as text only when the catalog marks it `language`. A new or unlabelled modality is refused until someone decides. The code is in `src/specgen/tools/public-endpoints.ts`.
+A model counts as text only when the catalog marks it `language`. A new or unlabelled modality is refused until someone decides.
+
+A job on the caller's own Serverless endpoint still runs, after the check. The catalog copy is kept for 5 minutes. When it can't be refreshed, the last copy still refuses every model it lists, and any other endpoint runs only if an account lookup proves it is the caller's own. A hosted model added or reclassified since the last copy therefore can't slip through, and a job on a hosted text model gets a retryable 503 until the catalog is back.
+
+The code is in `src/specgen/tools/public-endpoints.ts`.
 
 ## Include the tool otherwise
 

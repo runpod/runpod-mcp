@@ -116,19 +116,19 @@ export function resetPublicEndpointCache(
   catalogWaitMs = waitMs;
 }
 
-// Ids of every Public Endpoint that is not a text model, live or not. The
-// catalog is public and the same for every caller, so one copy is shared and
-// refreshed every few minutes. Callers that arrive while a refresh is under
-// way wait for that one request. When a refresh fails the last copy is kept:
-// a model that was refused a moment ago is still refused.
+// Ids of every Public Endpoint that is not a text model, live or not, and
+// whether that copy is current. The catalog is public and the same for every
+// caller, so one copy is shared and refreshed every few minutes. Callers that
+// arrive while a refresh is under way wait for that one request. When a
+// refresh fails the last copy is kept, marked stale: what it lists is still
+// refused, but it no longer says anything about an id it does not list.
 async function nonTextEndpointIds(
   ctx: ToolContext
-): Promise<Set<string> | undefined> {
-  if (
-    nonTextCache &&
-    Date.now() - nonTextCache.fetchedAt < NON_TEXT_CACHE_TTL_MS
-  )
-    return nonTextCache.ids;
+): Promise<{ ids: Set<string> | undefined; fresh: boolean }> {
+  const isFresh = () =>
+    nonTextCache !== undefined &&
+    Date.now() - nonTextCache.fetchedAt < NON_TEXT_CACHE_TTL_MS;
+  if (isFresh()) return { ids: nonTextCache?.ids, fresh: true };
   nonTextRefresh ??= fetchCatalog(ctx)
     .then((catalog) => {
       nonTextCache = {
@@ -146,15 +146,43 @@ async function nonTextEndpointIds(
     .finally(() => {
       nonTextRefresh = undefined;
     });
+  await withinCatalogWait(nonTextRefresh);
+  return { ids: nonTextCache?.ids, fresh: isFresh() };
+}
+
+/** Resolves when `work` does or when the catalog wait runs out, whichever
+ *  comes first. True when `work` finished in time. */
+async function withinCatalogWait(work: Promise<unknown>): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([
-    nonTextRefresh,
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, catalogWaitMs);
+  const finished = await Promise.race([
+    work.then(() => true),
+    new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), catalogWaitMs);
     }),
   ]);
   clearTimeout(timer);
-  return nonTextCache?.ids;
+  return finished;
+}
+
+// Whether `endpointId` is one of the caller's own Serverless endpoints. The
+// account lookup answers 404 for a hosted model's id, so a hit proves the job
+// is on the caller's own compute. Any failure counts as not proven.
+async function isOwnEndpoint(
+  ctx: ToolContext,
+  endpointId: string
+): Promise<boolean> {
+  let own = false;
+  await withinCatalogWait(
+    ctx.sdk
+      .GET('/v2/serverless/{id}', { params: { path: { id: endpointId } } })
+      .then(({ response }) => {
+        own = response.ok;
+      })
+      .catch(() => {
+        // Not proven.
+      })
+  );
+  return own;
 }
 
 export const NON_TEXT_PUBLIC_ENDPOINT_ERROR =
@@ -165,37 +193,40 @@ export const NON_TEXT_PUBLIC_ENDPOINT_HINT =
 
 /** The directory profile's gate on job submission and retry: a refusal when
  *  `endpointId` names a hosted image, video or audio model, otherwise null.
- *  With no catalog to check against (the first fetch failed), the job is
- *  refused as well, with a status that says to retry. Both refusals happen
- *  before any request to Runpod, so they carry `beforeEffect`. */
+ *
+ *  With a current catalog, an id it does not list as non-text may run. Without
+ *  one (the refresh failed or is slow), the last copy still refuses what it
+ *  lists, and any other id runs only when the account lookup proves it is the
+ *  caller's own endpoint: a model added or reclassified since the last copy
+ *  must not slip through. Every refusal happens before any job request to
+ *  Runpod, so it carries `beforeEffect`. */
 export async function refuseNonTextPublicEndpoint(
   ctx: ToolContext,
   endpointId: unknown
 ): Promise<ToolResult | null> {
   if (typeof endpointId !== 'string' || !endpointId) return null;
-  const ids = await nonTextEndpointIds(ctx);
-  if (!ids)
+  const { ids, fresh } = await nonTextEndpointIds(ctx);
+  if (ids?.has(endpointId.toLowerCase()))
     return {
       ok: false,
-      status: 503,
+      status: 403,
       beforeEffect: true,
       payload: {
-        error:
-          "Couldn't load the Public Endpoint catalog to check this endpoint. Nothing was sent to Runpod.",
-        hint: 'Retry the same call in a moment.',
+        error: NON_TEXT_PUBLIC_ENDPOINT_ERROR,
+        hint: NON_TEXT_PUBLIC_ENDPOINT_HINT,
       },
     };
-  return ids.has(endpointId.toLowerCase())
-    ? {
-        ok: false,
-        status: 403,
-        beforeEffect: true,
-        payload: {
-          error: NON_TEXT_PUBLIC_ENDPOINT_ERROR,
-          hint: NON_TEXT_PUBLIC_ENDPOINT_HINT,
-        },
-      }
-    : null;
+  if (fresh || (await isOwnEndpoint(ctx, endpointId))) return null;
+  return {
+    ok: false,
+    status: 503,
+    beforeEffect: true,
+    payload: {
+      error:
+        "Couldn't check this endpoint against the Public Endpoint catalog, and it isn't one of your own Serverless endpoints. Nothing was sent to Runpod.",
+      hint: 'Retry the same call in a moment.',
+    },
+  };
 }
 
 function createListPublicEndpoints(textOnly: boolean): CuratedTool {
