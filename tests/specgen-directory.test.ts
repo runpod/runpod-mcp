@@ -25,6 +25,10 @@ import {
   profileForPath,
 } from '#src/specgen/profile';
 import { REDACTED, redactSecretEnv } from '#src/specgen/redact';
+import {
+  NON_TEXT_PUBLIC_ENDPOINT_ERROR,
+  resetPublicEndpointCache,
+} from '#src/specgen/tools/public-endpoints';
 
 const ALP = {
   alp: {
@@ -455,4 +459,150 @@ test('an unauthenticated request to /directory points at its own resource metada
     challenges.root,
     /resource_metadata="[^"]+\/\.well-known\/oauth-protected-resource"/
   );
+});
+
+// Anthropic's directory lists a connector that manages people's own compute,
+// but not one that runs hosted image, video or audio models. The directory
+// profile therefore lists text models only and refuses a job sent to any
+// other Public Endpoint, on the server, whatever the client says it is.
+const CATALOG = [
+  ['text-model', 'language', true],
+  ['image-model', 'image', true],
+  ['video-model', 'video', true],
+  ['audio-model', 'audio', true],
+  ['offline-video-model', 'video', false],
+  ['unlabelled-model', undefined, true],
+].map(([aiApiId, source, isLive]) => ({
+  id: `cfg-${aiApiId}`,
+  aiApiId,
+  modelName: aiApiId,
+  displayName: aiApiId,
+  description: null,
+  metadata: JSON.stringify(source ? { source, owner: 'runpod' } : {}),
+  isLive,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+}));
+
+type Fetch = typeof globalThis.fetch;
+
+/** Replace global fetch for one test. GraphQL gets the catalog (or the
+ *  failure `catalog` asks for); every other request is recorded and answered
+ *  as a submitted job. */
+function stubRunpod(
+  t: { after: (fn: () => void) => void },
+  catalog: () => Response = () =>
+    Response.json({ data: { allAiApiPublicConfigs: CATALOG } })
+) {
+  const submitted: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<Fetch>[0]) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes('graphql')) return catalog();
+    submitted.push(url);
+    return Response.json({ id: 'job-1', status: 'IN_QUEUE' });
+  }) as Fetch;
+  resetPublicEndpointCache();
+  t.after(() => {
+    globalThis.fetch = real;
+    resetPublicEndpointCache();
+  });
+  return submitted;
+}
+
+async function call(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>
+) {
+  const result = (await client.callTool({ name, arguments: args })) as {
+    isError?: boolean;
+    content: { text: string }[];
+  };
+  return { isError: result.isError === true, text: result.content[0].text };
+}
+
+test('directory profile lists text Public Endpoints only', async (t) => {
+  stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  const full = await connect({});
+  const { tools } = await directory.listTools();
+  const listed = await call(directory, 'list-public-endpoints', {
+    includeOffline: true,
+  });
+  const everything = await call(full, 'list-public-endpoints', {
+    includeOffline: true,
+  });
+  await directory.close();
+  await full.close();
+
+  const ids = (text: string) =>
+    (JSON.parse(text).endpoints as { endpointId: string }[]).map(
+      (endpoint) => endpoint.endpointId
+    );
+  assert.deepEqual(ids(listed.text), ['text-model']);
+  assert.equal(ids(everything.text).length, CATALOG.length);
+
+  const tool = tools.find((entry) => entry.name === 'list-public-endpoints');
+  const properties = (tool?.inputSchema.properties ?? {}) as object;
+  assert.ok(!('modality' in properties), 'no modality filter to offer');
+  assert.doesNotMatch(tool?.description ?? '', /image|video|audio/i);
+});
+
+test('directory profile refuses jobs on hosted image, video and audio models', async (t) => {
+  const submitted = stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  for (const name of ['run-endpoint', 'runsync-endpoint']) {
+    for (const endpointId of [
+      'image-model',
+      'video-model',
+      'audio-model',
+      'offline-video-model',
+      'unlabelled-model',
+      'VIDEO-MODEL',
+    ]) {
+      const refused = await call(directory, name, { endpointId, input: {} });
+      assert.ok(refused.isError, `${name} ${endpointId}`);
+      assert.ok(refused.text.includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR));
+    }
+  }
+  assert.deepEqual(submitted, [], 'a refused job never reaches Runpod');
+
+  for (const endpointId of ['text-model', 'abc123ownendpoint']) {
+    const ran = await call(directory, 'run-endpoint', {
+      endpointId,
+      input: {},
+    });
+    assert.ok(!ran.isError, `${endpointId}: ${ran.text}`);
+  }
+  await directory.close();
+  assert.equal(submitted.length, 2);
+});
+
+test('default profile still runs every Public Endpoint', async (t) => {
+  const submitted = stubRunpod(t);
+  const full = await connect({});
+  const ran = await call(full, 'run-endpoint', {
+    endpointId: 'video-model',
+    input: {},
+  });
+  await full.close();
+  assert.ok(!ran.isError, ran.text);
+  assert.equal(submitted.length, 1);
+});
+
+test('directory profile submits nothing when the catalog cannot be checked', async (t) => {
+  const submitted = stubRunpod(
+    t,
+    () => new Response('upstream down', { status: 502 })
+  );
+  const directory = await connect({ profile: 'directory' });
+  const refused = await call(directory, 'run-endpoint', {
+    endpointId: 'abc123ownendpoint',
+    input: {},
+  });
+  await directory.close();
+  assert.ok(refused.isError);
+  assert.match(refused.text, /Nothing was submitted/);
+  assert.deepEqual(submitted, []);
 });

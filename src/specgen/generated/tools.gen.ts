@@ -592,6 +592,8 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Create ECR delegation',
     operationId: 'createDelegation',
     description: 'Register an ECR delegation',
+    directoryDescription:
+      "Register an ECR delegation: a record that lets Runpod pull container images from a private AWS Elastic Container Registry (ECR) repository in the caller's AWS account. Access comes from a repository policy the caller sets in AWS, so no AWS credential is stored. Takes the ECR resource ARN.",
     method: 'POST',
     path: '/v2/registries/delegations',
     params: [],
@@ -2293,6 +2295,8 @@ export const generatedTools: GeneratedTool[] = [
     operationId: 'createTemplate',
     description:
       'Create a template. Creates a reusable container-configuration preset — image, disk, ports, env, registry, and mount settings — for pods and serverless endpoints. Pass its ID as `templateId` to `createPod` or `createEndpoint`, or spread its fields into the request body directly. Returns the created template.',
+    directoryDescription:
+      "Create a template: a reusable container configuration (image, disk, ports, env, registry and mount settings) for Pods and Serverless endpoints. A Pod or endpoint created with the template's ID takes these settings. Returns the created template.",
     method: 'POST',
     path: '/v2/templates',
     params: [],
@@ -2420,7 +2424,7 @@ export const generatedTools: GeneratedTool[] = [
                     pattern: '^\\d+\\.\\d+$',
                   },
                   description:
-                    'Acceptable CUDA versions for containers created from this template, as `major.minor`. Omit to accept any version — see the same field on `createPod` for matching semantics.',
+                    'Acceptable CUDA versions for containers created from this template, as `major.minor`. Omit to accept any version. A Pod created from the template is placed only on a machine whose CUDA version is in the list.',
                   examples: [['12.8', '12.6']],
                 },
                 category: {
@@ -4493,6 +4497,8 @@ export const generatedTools: GeneratedTool[] = [
     operationId: 'getQueuedPod',
     description:
       'Get a queued pod. Returns a single queued pod by ID. Poll it after a `202` from `createPod`: `status` moves from `QUEUED` to `DEPLOYED` (with `podId`), `FAILED` (with `failureReason`), `EXPIRED`, or `CANCELLED`.',
+    directoryDescription:
+      'Get a queued Pod by ID. A Pod create that returns 202 is queued; its status moves from QUEUED to DEPLOYED (with podId), FAILED (with failureReason), EXPIRED or CANCELLED.',
     method: 'GET',
     path: '/v2/queued-pods/{id}',
     params: [
@@ -5619,6 +5625,8 @@ export const generatedTools: GeneratedTool[] = [
     title: 'List ECR delegations',
     operationId: 'listDelegations',
     description: 'List all ECR delegations',
+    directoryDescription:
+      "List the account's ECR delegations. An ECR delegation lets Runpod pull container images from a private AWS Elastic Container Registry (ECR) repository in the caller's AWS account, without a stored AWS credential.",
     method: 'GET',
     path: '/v2/registries/delegations',
     params: [],
@@ -6549,6 +6557,8 @@ export const generatedTools: GeneratedTool[] = [
     operationId: 'listPodBilling',
     description:
       'Get pod billing history. Returns pod-only billing detail for the authenticated user, split into time buckets by startTime/endTime with bucketSize or by lastN recent buckets. Use podId to narrow the response to one GPU or CPU pod; without it, records are emitted per pod per bucket; gpuTypeId narrows it to one GPU type. Each record includes podId, GPU, CPU, disk, and total amounts, plus the time and disk size billed, while metadata echoes the resolved query and totals across the pod records. Use listBilling when you need aggregate spend across every billable resource family.',
+    directoryDescription:
+      'Get Pod billing history: Pod-only billing detail for the account, split into time buckets by startTime and endTime with bucketSize, or by lastN recent buckets. podId narrows it to one Pod and gpuTypeId to one GPU type; without podId, records are per Pod per bucket. Each record has the Pod ID, the GPU, CPU, disk and total amounts, and the time and disk size billed.',
     method: 'GET',
     path: '/v2/billing/pods',
     params: [
@@ -7318,6 +7328,8 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Revoke ECR delegation',
     operationId: 'revokeDelegation',
     description: 'Revoke an ECR delegation',
+    directoryDescription:
+      'Revoke an ECR delegation, the record that lets Runpod pull container images from a private AWS Elastic Container Registry (ECR) repository. Pods and endpoints can no longer pull images through it.',
     method: 'DELETE',
     path: '/v2/registries/delegations/{id}',
     params: [

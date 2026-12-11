@@ -42,7 +42,11 @@ import { jobTools } from './tools/jobs.js';
 import { listEndpoints } from './tools/list-endpoints.js';
 import { listTemplates } from './tools/list-templates.js';
 import { logTools } from './tools/logs.js';
-import { listPublicEndpoints } from './tools/public-endpoints.js';
+import {
+  listPublicEndpoints,
+  listPublicEndpointsTextOnly,
+  refuseNonTextPublicEndpoint,
+} from './tools/public-endpoints.js';
 import {
   GUIDE_URI_PREFIX,
   findGuideResource,
@@ -212,7 +216,12 @@ export function createSpecgenServer(
   // downstream (list, routing) reads this, so a disabled tool is truly absent,
   // not present-and-failing.
   const servedCuratedTools: CuratedTool[] = [
-    ...curatedTools,
+    // The directory profile serves text models only (see public-endpoints.ts).
+    ...curatedTools.map((tool) =>
+      directory && tool === listPublicEndpoints
+        ? listPublicEndpointsTextOnly
+        : tool
+    ),
     ...(opts.search ? [createSearchDocsTool(opts.search)] : []),
     ...(alp ? createAlpTools(alp) : []),
     ...(directory ? podTransitionTools : []),
@@ -422,9 +431,18 @@ export function createSpecgenServer(
           };
       }
     }
+    // The directory profile does not run hosted image, video or audio models.
+    const mediaRejected =
+      directory &&
+      !rejected &&
+      !schemaRejected &&
+      JOB_SUBMISSION_TOOLS.has(request.params.name)
+        ? await refuseNonTextPublicEndpoint(ctx, args.endpointId)
+        : null;
     const result =
       rejected ??
       schemaRejected ??
+      mediaRejected ??
       (await runTool(() =>
         curated
           ? curated.handler(ctx, curatedArgs)

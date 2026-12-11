@@ -3,6 +3,8 @@
 // GraphQL query allAiApiPublicConfigs, served unauthenticated. Ported from
 // the official MCP server (Apache-2.0, runpod/runpod-mcp).
 
+import type { ToolContext } from '../context.js';
+import type { ToolResult } from '../dispatch.js';
 import type { CuratedTool } from '../types.js';
 import {
   cursorError,
@@ -52,45 +54,7 @@ function parseMetadata(
   }
 }
 
-export const listPublicEndpoints: CuratedTool = {
-  name: 'list-public-endpoints',
-  title: 'List public endpoints',
-  directoryDescription:
-    'List Runpod Public Endpoints: managed, pay-per-use model APIs (text, image, video, audio) that need no deployment. Public catalog; no sign-in needed. Each result includes its endpointId, model name, modality, owner and pricing. Only live endpoints are listed unless includeOffline is true.',
-  annotations: readOnly,
-  description:
-    'List Runpod Public Endpoints — managed, pay-per-use model APIs (text, image, video, audio) that require no deployment. Public catalog, no auth required. Each result includes the endpointId to call with run-endpoint/runsync-endpoint (or via https://api.runpod.ai/v2/{endpointId}), the model name, modality, owner, and pricing. Only live endpoints are returned by default; set includeOffline:true to also list ones that are not currently live.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...listPaginationProperties(),
-      searchTerm: {
-        type: 'string',
-        description:
-          "Case-insensitive search across display name, model name, endpoint id, description, owner, and tag (e.g. 'kimi', 'video', 'flux')",
-      },
-      modality: {
-        type: 'string',
-        description:
-          "Filter by modality/category (the metadata source field, e.g. 'language', 'image', 'video', 'audio')",
-      },
-      owner: {
-        type: 'string',
-        description:
-          "Filter by model owner (e.g. 'moonshot', 'minimax', 'google')",
-      },
-      includeOffline: {
-        type: 'boolean',
-        description:
-          'Include endpoints that are not currently live (isLive:false). Default false — only live endpoints are listed.',
-      },
-    },
-  },
-  // A bad cursor is rejected before the catalog is fetched.
-  handler: async (ctx, args) =>
-    cursorError('list-public-endpoints', args) ??
-    runTool(async () => {
-      const data = await ctx.graphql.public<PublicEndpointsResponse>(`
+const CATALOG_QUERY = `
         query {
           allAiApiPublicConfigs {
             id
@@ -104,72 +68,207 @@ export const listPublicEndpoints: CuratedTool = {
             updatedAt
           }
         }
-      `);
+      `;
 
-      let configs = data.allAiApiPublicConfigs.map((c) => ({
-        config: c,
-        meta: parseMetadata(c.metadata),
-      }));
+interface CatalogEntry {
+  config: PublicEndpointConfig;
+  meta: PublicEndpointMetadata;
+}
 
-      if (!args.includeOffline) {
-        configs = configs.filter(({ config }) => config.isLive);
+async function fetchCatalog(ctx: ToolContext): Promise<CatalogEntry[]> {
+  const data = await ctx.graphql.public<PublicEndpointsResponse>(CATALOG_QUERY);
+  return data.allAiApiPublicConfigs.map((c) => ({
+    config: c,
+    meta: parseMetadata(c.metadata),
+  }));
+}
+
+// The directory profile (src/specgen/profile.ts) serves text models only.
+// App directories do not list connectors that generate images, video or audio
+// with a hosted model, so there the catalog leaves those models out and a job
+// submitted to one is refused. A model counts as text only when the catalog
+// says so: an entry with a new or missing modality is treated as not text.
+const TEXT_MODALITY = 'language';
+
+function isTextModel(meta: PublicEndpointMetadata): boolean {
+  return (meta.source ?? '').toLowerCase() === TEXT_MODALITY;
+}
+
+const NON_TEXT_CACHE_TTL_MS = 5 * 60_000;
+let nonTextCache: { ids: Set<string>; fetchedAt: number } | undefined;
+
+/** Test seam: forget the cached catalog. */
+export function resetPublicEndpointCache(): void {
+  nonTextCache = undefined;
+}
+
+// Ids of every Public Endpoint that is not a text model, live or not. The
+// catalog is public and the same for every caller, so one copy is shared and
+// refreshed every few minutes. When a refresh fails the last copy is kept:
+// a model that was refused a moment ago is still refused.
+async function nonTextEndpointIds(
+  ctx: ToolContext
+): Promise<Set<string> | undefined> {
+  const now = Date.now();
+  if (nonTextCache && now - nonTextCache.fetchedAt < NON_TEXT_CACHE_TTL_MS)
+    return nonTextCache.ids;
+  try {
+    const catalog = await fetchCatalog(ctx);
+    nonTextCache = {
+      ids: new Set(
+        catalog
+          .filter(({ meta }) => !isTextModel(meta))
+          .map(({ config }) => config.aiApiId.toLowerCase())
+      ),
+      fetchedAt: now,
+    };
+  } catch {
+    // Keep the stale copy, if there is one.
+  }
+  return nonTextCache?.ids;
+}
+
+export const NON_TEXT_PUBLIC_ENDPOINT_ERROR =
+  "This server doesn't run Runpod's hosted image, video or audio models. It runs hosted text models and your own Serverless endpoints.";
+
+/** The directory profile's gate on job submission: a refusal when
+ *  `endpointId` names a hosted image, video or audio model, otherwise null.
+ *  With no catalog to check against (the first fetch failed), the job is
+ *  refused as well, with a status that says to retry. */
+export async function refuseNonTextPublicEndpoint(
+  ctx: ToolContext,
+  endpointId: unknown
+): Promise<ToolResult | null> {
+  if (typeof endpointId !== 'string' || !endpointId) return null;
+  const ids = await nonTextEndpointIds(ctx);
+  if (!ids)
+    return {
+      ok: false,
+      status: 503,
+      payload: {
+        error:
+          "Couldn't load the Public Endpoint catalog to check this endpoint. Nothing was submitted. Retry in a moment.",
+      },
+    };
+  return ids.has(endpointId.toLowerCase())
+    ? {
+        ok: false,
+        status: 403,
+        payload: { error: NON_TEXT_PUBLIC_ENDPOINT_ERROR },
       }
-      if (args.modality) {
-        const term = String(args.modality).toLowerCase();
-        configs = configs.filter(
-          ({ meta }) => (meta.source ?? '').toLowerCase() === term
+    : null;
+}
+
+function createListPublicEndpoints(textOnly: boolean): CuratedTool {
+  return {
+    name: 'list-public-endpoints',
+    title: 'List public endpoints',
+    directoryDescription:
+      'List Runpod Public Endpoints for text models: managed, pay-per-use model APIs that need no deployment. Public catalog; no sign-in needed. Each result includes its endpointId, model name, owner and pricing. Only live endpoints are listed unless includeOffline is true.',
+    annotations: readOnly,
+    description:
+      'List Runpod Public Endpoints — managed, pay-per-use model APIs (text, image, video, audio) that require no deployment. Public catalog, no auth required. Each result includes the endpointId to call with run-endpoint/runsync-endpoint (or via https://api.runpod.ai/v2/{endpointId}), the model name, modality, owner, and pricing. Only live endpoints are returned by default; set includeOffline:true to also list ones that are not currently live.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...listPaginationProperties(),
+        searchTerm: {
+          type: 'string',
+          description:
+            "Case-insensitive search across display name, model name, endpoint id, description, owner, and tag (e.g. 'kimi', 'qwen')",
+        },
+        modality: {
+          type: 'string',
+          description:
+            "Filter by modality/category (the metadata source field, e.g. 'language', 'image', 'video', 'audio')",
+        },
+        owner: {
+          type: 'string',
+          description:
+            "Filter by model owner (e.g. 'moonshot', 'minimax', 'google')",
+        },
+        includeOffline: {
+          type: 'boolean',
+          description:
+            'Include endpoints that are not currently live (isLive:false). Default false — only live endpoints are listed.',
+        },
+      },
+    },
+    // A bad cursor is rejected before the catalog is fetched.
+    handler: async (ctx, args) =>
+      cursorError('list-public-endpoints', args) ??
+      runTool(async () => {
+        let configs = await fetchCatalog(ctx);
+
+        if (textOnly) {
+          configs = configs.filter(({ meta }) => isTextModel(meta));
+        }
+        if (!args.includeOffline) {
+          configs = configs.filter(({ config }) => config.isLive);
+        }
+        if (args.modality) {
+          const term = String(args.modality).toLowerCase();
+          configs = configs.filter(
+            ({ meta }) => (meta.source ?? '').toLowerCase() === term
+          );
+        }
+        if (args.owner) {
+          const term = String(args.owner).toLowerCase();
+          configs = configs.filter(
+            ({ meta }) => (meta.owner ?? '').toLowerCase() === term
+          );
+        }
+        if (args.searchTerm) {
+          const term = String(args.searchTerm).toLowerCase();
+          configs = configs.filter(({ config, meta }) =>
+            [
+              config.displayName,
+              config.modelName,
+              config.aiApiId,
+              config.description,
+              meta.owner,
+              meta.tag,
+              meta.source,
+            ].some((field) => (field ?? '').toLowerCase().includes(term))
+          );
+        }
+
+        // Stable, scannable order for the catalog; the id breaks ties so
+        // equal names keep one order across calls and the cursor holds.
+        configs = [...configs].sort(
+          (a, b) =>
+            a.config.displayName.localeCompare(b.config.displayName) ||
+            a.config.aiApiId.localeCompare(b.config.aiApiId)
         );
-      }
-      if (args.owner) {
-        const term = String(args.owner).toLowerCase();
-        configs = configs.filter(
-          ({ meta }) => (meta.owner ?? '').toLowerCase() === term
+
+        const result = configs.map(({ config, meta }) => ({
+          endpointId: config.aiApiId,
+          displayName: config.displayName,
+          modelName: config.modelName,
+          description: config.description,
+          modality: meta.source,
+          tag: meta.tag,
+          owner: meta.owner,
+          pricing: meta.priceString,
+          isLive: config.isLive,
+          baseUrl: `https://api.runpod.ai/v2/${config.aiApiId}`,
+          createdAt: config.createdAt,
+          updatedAt: config.updatedAt,
+        }));
+
+        const listed = pageInMemory(
+          'list-public-endpoints',
+          result,
+          args,
+          (endpoints, pagination) => ({ endpoints, pagination })
         );
-      }
-      if (args.searchTerm) {
-        const term = String(args.searchTerm).toLowerCase();
-        configs = configs.filter(({ config, meta }) =>
-          [
-            config.displayName,
-            config.modelName,
-            config.aiApiId,
-            config.description,
-            meta.owner,
-            meta.tag,
-            meta.source,
-          ].some((field) => (field ?? '').toLowerCase().includes(term))
-        );
-      }
+        return listed.ok ? ok(listed.payload) : listed;
+      }),
+  };
+}
 
-      // Stable, scannable order for the catalog; the id breaks ties so
-      // equal names keep one order across calls and the cursor holds.
-      configs = [...configs].sort(
-        (a, b) =>
-          a.config.displayName.localeCompare(b.config.displayName) ||
-          a.config.aiApiId.localeCompare(b.config.aiApiId)
-      );
+export const listPublicEndpoints = createListPublicEndpoints(false);
 
-      const result = configs.map(({ config, meta }) => ({
-        endpointId: config.aiApiId,
-        displayName: config.displayName,
-        modelName: config.modelName,
-        description: config.description,
-        modality: meta.source,
-        tag: meta.tag,
-        owner: meta.owner,
-        pricing: meta.priceString,
-        isLive: config.isLive,
-        baseUrl: `https://api.runpod.ai/v2/${config.aiApiId}`,
-        createdAt: config.createdAt,
-        updatedAt: config.updatedAt,
-      }));
-
-      const listed = pageInMemory(
-        'list-public-endpoints',
-        result,
-        args,
-        (endpoints, pagination) => ({ endpoints, pagination })
-      );
-      return listed.ok ? ok(listed.payload) : listed;
-    }),
-};
+/** The directory profile's catalog: text models only. The profile also hides
+ *  the modality filter (DIRECTORY_TOOLS omitInputs). */
+export const listPublicEndpointsTextOnly = createListPublicEndpoints(true);

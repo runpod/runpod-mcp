@@ -449,7 +449,7 @@ export const runEndpoint: CuratedTool = {
   name: 'run-endpoint',
   title: 'Submit Serverless job',
   directoryDescription:
-    'Submit an asynchronous job to a Serverless endpoint. Returns a job ID immediately; the result stays available for 30 minutes after the job completes.',
+    "Submit an asynchronous job to a Serverless endpoint. Returns a job ID immediately; the result stays available for 30 minutes after the job completes. Runpod's hosted image, video and audio models are not available here.",
   annotations: write,
   description:
     'Submit an asynchronous job to a Serverless endpoint. Returns a job ID immediately — use get-job-status to poll for results (pass its `wait` to block through a cold start instead of tight-looping). Async results are available for 30 minutes after completion.',
@@ -484,7 +484,7 @@ export const runEndpoint: CuratedTool = {
 export const runsyncEndpoint: CuratedTool = {
   name: 'runsync-endpoint',
   title: 'Run Serverless job and wait',
-  directoryDescription: `Submit a synchronous job to a Serverless endpoint and wait up to ${HTTP_LONG_POLL_BUDGET_MS} ms for the result. If the job outlives the wait, the response carries the job ID and its current status (IN_QUEUE or IN_PROGRESS). Maximum payload 20 MB; results expire 1 minute after completion.`,
+  directoryDescription: `Submit a synchronous job to a Serverless endpoint and wait up to ${HTTP_LONG_POLL_BUDGET_MS} ms for the result. If the job outlives the wait, the response carries the job ID and its current status (IN_QUEUE or IN_PROGRESS). Maximum payload 20 MB; results expire 1 minute after completion. Runpod's hosted image, video and audio models are not available here.`,
   holdsResponse: true,
   annotations: write,
   description:
