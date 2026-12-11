@@ -513,6 +513,10 @@ function startFakeApi() {
 // Lists the live run leaves to the fake API, and why.
 const FAKE_ONLY_LIVE: Record<string, string> = {
   'list-cluster-pods': 'fake API only: needs an Instant Cluster, which bills',
+  'list-global-volume-files':
+    'fake API only: needs a global volume, whose requests bill',
+  'list-global-volume-tokens':
+    'fake API only: needs a global volume, whose requests bill',
   'list-organization-users':
     'fake API only: needs a key with membership scopes',
   'list-organization-roles':
