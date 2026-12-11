@@ -449,7 +449,7 @@ export const runEndpoint: CuratedTool = {
   name: 'run-endpoint',
   title: 'Submit Serverless job',
   directoryDescription:
-    'Submit an asynchronous job to a Serverless endpoint. Returns a job ID immediately; the result stays available for 30 minutes after the job completes.',
+    "Submit an asynchronous job to a Serverless endpoint. Returns a job ID immediately; the result stays available for 30 minutes after the job completes. Runpod's hosted image, video and audio models are not available here.",
   annotations: write,
   description:
     'Submit an asynchronous job to a Serverless endpoint. Returns a job ID immediately — use get-job-status to poll for results (pass its `wait` to block through a cold start instead of tight-looping). Async results are available for 30 minutes after completion.',
@@ -481,10 +481,29 @@ export const runEndpoint: CuratedTool = {
     }),
 };
 
+/** runsync-endpoint arguments with `elapsedMs` taken off the wait. The hosted
+ *  server answers inside one gateway deadline, so time a check spent before
+ *  the handler ran (the directory profile's catalog lookup) comes out of the
+ *  hold, never on top of it. Off the hosted server nothing changes. */
+export function deductFromRunsyncWait(
+  args: Record<string, unknown>,
+  elapsedMs: number,
+  hosted = HOSTED
+): Record<string, unknown> {
+  if (!hosted || elapsedMs <= 0) return args;
+  // A wait the handler will reject is left for it to report.
+  if (args.wait !== undefined && validateWait(args.wait)) return args;
+  const requested = Math.min(
+    (args.wait as number | undefined) ?? HTTP_LONG_POLL_BUDGET_MS,
+    HTTP_LONG_POLL_BUDGET_MS
+  );
+  return { ...args, wait: Math.max(1000, requested - Math.ceil(elapsedMs)) };
+}
+
 export const runsyncEndpoint: CuratedTool = {
   name: 'runsync-endpoint',
   title: 'Run Serverless job and wait',
-  directoryDescription: `Submit a synchronous job to a Serverless endpoint and wait up to ${HTTP_LONG_POLL_BUDGET_MS} ms for the result. If the job outlives the wait, the response carries the job ID and its current status (IN_QUEUE or IN_PROGRESS). Maximum payload 20 MB; results expire 1 minute after completion.`,
+  directoryDescription: `Submit a synchronous job to a Serverless endpoint and wait up to ${HTTP_LONG_POLL_BUDGET_MS} ms for the result. If the job outlives the wait, the response carries the job ID and its current status (IN_QUEUE or IN_PROGRESS). Maximum payload 20 MB; results expire 1 minute after completion. Runpod's hosted image, video and audio models are not available here.`,
   holdsResponse: true,
   annotations: write,
   description:

@@ -260,6 +260,34 @@ descriptions:
 # connections keep the descriptions above. The generator rejects keys whose
 # operationId is absent from the spec.
 directoryDescriptions:
+  createDelegation: >-
+    Register an ECR delegation: a record that lets Runpod pull container
+    images from a private AWS Elastic Container Registry (ECR) repository in
+    the caller's AWS account. Access comes from a repository policy the caller
+    sets in AWS, so no AWS credential is stored. Takes the ECR resource ARN.
+  listDelegations: >-
+    List the account's ECR delegations. An ECR delegation lets Runpod pull
+    container images from a private AWS Elastic Container Registry (ECR)
+    repository in the caller's AWS account, without a stored AWS credential.
+  revokeDelegation: >-
+    Revoke an ECR delegation, the record that lets Runpod pull container
+    images from a private AWS Elastic Container Registry (ECR) repository.
+    Pods and endpoints can no longer pull images through it.
+  createTemplate: >-
+    Create a template: a reusable container configuration (image, disk, ports,
+    env, registry and mount settings) for Pods and Serverless endpoints. A Pod
+    or endpoint created with the template's ID takes these settings. Returns
+    the created template.
+  getQueuedPod: >-
+    Get a queued Pod by ID. A Pod create that returns 202 is queued; its
+    status moves from QUEUED to DEPLOYED (with podId), FAILED (with
+    failureReason), EXPIRED or CANCELLED.
+  listPodBilling: >-
+    Get Pod billing history: Pod-only billing detail for the account, split
+    into time buckets by startTime and endTime with bucketSize, or by lastN
+    recent buckets. podId narrows it to one Pod and gpuTypeId to one GPU type;
+    without podId, records are per Pod per bucket. Each record has the Pod ID,
+    the GPU, CPU, disk and total amounts, and the time and disk size billed.
   execPod: >-
     Run one command inside a running Pod's container and return stdout, stderr
     and the exit code. The command is an argv array run without a shell. One
@@ -369,6 +397,10 @@ schemaOnDemand:
 # Addresses are DefName, DefName.prop, operationId.param or operationId.body;
 # the generator rejects an address the spec no longer has.
 propertyDescriptions:
+  CreateTemplateRequest.allowedCudaVersions: >-
+    Acceptable CUDA versions for containers created from this template, as
+    `major.minor`. Omit to accept any version. A Pod created from the template
+    is placed only on a machine whose CUDA version is in the list.
   CreatePodRequest.templateId: >-
     ID of a pod template to base this pod on (not a serverless one). Its container settings (image, args,
     disk, ports, env, registry, persistent mount) fill in what this body

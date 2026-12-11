@@ -126,7 +126,9 @@ export const DIRECTORY_TOOLS: Readonly<Record<string, DirectoryDecision>> = {
   'list-pod-billing': IN,
   'list-pods': IN,
   'list-queued-pods': IN,
-  'list-public-endpoints': IN,
+  // Text models only there (src/specgen/tools/public-endpoints.ts), so there is
+  // no modality to filter by.
+  'list-public-endpoints': { include: true, omitInputs: ['modality'] },
   'list-public-templates': IN,
   'list-serverless-billing': IN,
   'list-tag-resources': IN,

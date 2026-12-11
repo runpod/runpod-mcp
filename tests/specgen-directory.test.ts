@@ -25,6 +25,17 @@ import {
   profileForPath,
 } from '#src/specgen/profile';
 import { REDACTED, redactSecretEnv } from '#src/specgen/redact';
+import {
+  listPublicEndpoints,
+  listPublicEndpointsTextOnly,
+  NON_TEXT_PUBLIC_ENDPOINT_ERROR,
+  NON_TEXT_PUBLIC_ENDPOINT_HINT,
+  resetPublicEndpointCache,
+} from '#src/specgen/tools/public-endpoints';
+import {
+  deductFromRunsyncWait,
+  HTTP_LONG_POLL_BUDGET_MS,
+} from '#src/specgen/tools/jobs';
 
 const ALP = {
   alp: {
@@ -69,9 +80,15 @@ test('directory profile: no ALP, guide or describe tools, and full schemas', asy
   // Every tool is listed with its complete schema, never a call shape, less
   // only the inputs it omits.
   for (const tool of tools) {
-    const source = [...curatedTools, ...generatedTools].find(
-      (candidate) => candidate.name === tool.name
-    );
+    // The directory serves its own variant of the Public Endpoint catalog.
+    const source = [
+      ...curatedTools.map((candidate) =>
+        candidate === listPublicEndpoints
+          ? listPublicEndpointsTextOnly
+          : candidate
+      ),
+      ...generatedTools,
+    ].find((candidate) => candidate.name === tool.name);
     if (!source) continue;
     const omitted = directoryOmittedInputs(tool.name);
     const properties = { ...(source.inputSchema.properties as object) };
@@ -455,4 +472,334 @@ test('an unauthenticated request to /directory points at its own resource metada
     challenges.root,
     /resource_metadata="[^"]+\/\.well-known\/oauth-protected-resource"/
   );
+});
+
+// Anthropic's directory lists a connector that manages people's own compute,
+// but not one that runs hosted image, video or audio models. The directory
+// profile therefore lists text models only and refuses a job sent to any
+// other Public Endpoint, on the server, whatever the client says it is.
+const CATALOG = [
+  ['text-model', 'language', true],
+  ['image-model', 'image', true],
+  ['video-model', 'video', true],
+  ['audio-model', 'audio', true],
+  ['offline-video-model', 'video', false],
+  ['unlabelled-model', undefined, true],
+  // Metadata is free-form JSON: a non-string modality is not a text model.
+  ['numeric-modality-model', 7, true],
+].map(([aiApiId, source, isLive]) => ({
+  id: `cfg-${aiApiId}`,
+  aiApiId,
+  modelName: aiApiId,
+  displayName: aiApiId,
+  description: null,
+  metadata: JSON.stringify(
+    source === undefined ? {} : { source, owner: 'runpod' }
+  ),
+  isLive,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+}));
+
+type Fetch = typeof globalThis.fetch;
+
+const CATALOG_UP = () =>
+  Response.json({ data: { allAiApiPublicConfigs: CATALOG } });
+const CATALOG_DOWN = () => new Response('upstream down', { status: 502 });
+
+/** Replace global fetch for one test. GraphQL gets the catalog (or the
+ *  failure `state.catalog` asks for) and is counted; every other request is
+ *  recorded and answered as a submitted job. */
+function stubRunpod(
+  t: { after: (fn: () => void) => void },
+  catalog: () => Response | Promise<Response> = CATALOG_UP,
+  catalogWaitMs?: number
+) {
+  const state = {
+    submitted: [] as string[],
+    catalogCalls: 0,
+    ownershipCalls: 0,
+    catalog,
+  };
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<Fetch>[0]) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (url.includes('graphql')) {
+      state.catalogCalls += 1;
+      // Yield, so concurrent callers overlap as they would on the network.
+      await new Promise((resolve) => setImmediate(resolve));
+      return state.catalog();
+    }
+    // The account lookup: only ids starting abc123 are the caller's own.
+    const lookup = /\/v2\/serverless\/([^/?]+)$/.exec(url);
+    if (lookup) {
+      state.ownershipCalls += 1;
+      return lookup[1].startsWith('abc123')
+        ? Response.json({ id: lookup[1] })
+        : Response.json({ detail: 'endpoint not found' }, { status: 404 });
+    }
+    state.submitted.push(url);
+    return Response.json({ id: 'job-1', status: 'IN_QUEUE' });
+  }) as Fetch;
+  resetPublicEndpointCache(catalogWaitMs);
+  t.after(() => {
+    globalThis.fetch = real;
+    resetPublicEndpointCache();
+  });
+  return state;
+}
+
+async function call(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>
+) {
+  const result = (await client.callTool({ name, arguments: args })) as {
+    isError?: boolean;
+    content: { text: string }[];
+  };
+  return { isError: result.isError === true, text: result.content[0].text };
+}
+
+test('directory profile lists text Public Endpoints only', async (t) => {
+  stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  const full = await connect({});
+  const { tools } = await directory.listTools();
+  const listed = await call(directory, 'list-public-endpoints', {
+    includeOffline: true,
+  });
+  const everything = await call(full, 'list-public-endpoints', {
+    includeOffline: true,
+  });
+  await directory.close();
+  await full.close();
+
+  const ids = (text: string) =>
+    (JSON.parse(text).endpoints as { endpointId: string }[]).map(
+      (endpoint) => endpoint.endpointId
+    );
+  assert.deepEqual(ids(listed.text), ['text-model']);
+  assert.equal(ids(everything.text).length, CATALOG.length);
+
+  const tool = tools.find((entry) => entry.name === 'list-public-endpoints');
+  const properties = (tool?.inputSchema.properties ?? {}) as object;
+  assert.ok(!('modality' in properties), 'no modality filter to offer');
+  assert.doesNotMatch(JSON.stringify(tool), /image|video|audio|flux/i);
+
+  // The default surface keeps its media filter and search examples.
+  const defaults = listPublicEndpoints.inputSchema.properties as Record<
+    string,
+    { description: string }
+  >;
+  assert.ok('modality' in defaults);
+  assert.match(defaults.searchTerm.description, /'video', 'flux'/);
+});
+
+const JOB_TOOLS: [string, Record<string, unknown>][] = [
+  ['run-endpoint', { input: {} }],
+  ['runsync-endpoint', { input: {} }],
+  ['retry-job', { jobId: 'job-1' }],
+];
+
+test('directory profile refuses jobs and retries on hosted image, video and audio models', async (t) => {
+  const state = stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  for (const [name, rest] of JOB_TOOLS) {
+    for (const endpointId of [
+      'image-model',
+      'video-model',
+      'audio-model',
+      'offline-video-model',
+      'unlabelled-model',
+      'numeric-modality-model',
+      'VIDEO-MODEL',
+    ]) {
+      const refused = await call(directory, name, { endpointId, ...rest });
+      assert.ok(refused.isError, `${name} ${endpointId}`);
+      assert.ok(refused.text.includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR));
+      // The refusal is a policy of this server, not a permissions problem,
+      // and nothing was sent, so neither generic hint applies.
+      assert.ok(refused.text.includes(NON_TEXT_PUBLIC_ENDPOINT_HINT));
+      assert.doesNotMatch(refused.text, /API key|outcome_unknown/);
+    }
+  }
+  assert.equal(state.submitted.length, 0, 'a refused job never reaches Runpod');
+
+  for (const [name, rest] of JOB_TOOLS) {
+    for (const endpointId of ['text-model', 'abc123ownendpoint']) {
+      const ran = await call(directory, name, { endpointId, ...rest });
+      assert.ok(!ran.isError, `${name} ${endpointId}: ${ran.text}`);
+    }
+  }
+  await directory.close();
+  assert.equal(state.submitted.length, 6);
+  assert.equal(
+    state.submitted.filter((url) => url.includes('/retry/')).length,
+    2
+  );
+  assert.equal(state.ownershipCalls, 0, 'a current catalog needs no lookup');
+});
+
+test('default profile still runs and retries every Public Endpoint', async (t) => {
+  const state = stubRunpod(t);
+  const full = await connect({});
+  for (const [name, rest] of JOB_TOOLS) {
+    const ran = await call(full, name, { endpointId: 'video-model', ...rest });
+    assert.ok(!ran.isError, `${name}: ${ran.text}`);
+  }
+  await full.close();
+  assert.equal(state.submitted.length, 3);
+  assert.equal(state.catalogCalls, 0, 'no catalog lookup off the directory');
+});
+
+test("without a catalog, the directory runs only the caller's own endpoints", async (t) => {
+  const state = stubRunpod(t, CATALOG_DOWN);
+  const directory = await connect({ profile: 'directory' });
+  for (const [name, rest] of JOB_TOOLS) {
+    // Any id that is not provably the caller's own is refused, hosted or not.
+    for (const endpointId of ['text-model', 'video-model', 'mystery-model']) {
+      const refused = await call(directory, name, { endpointId, ...rest });
+      assert.ok(refused.isError, `${name} ${endpointId}`);
+      assert.match(refused.text, /Nothing was sent to Runpod/);
+      assert.match(refused.text, /Retry the same call/);
+      // Nothing ran, so the result must not say a job may have been submitted.
+      assert.doesNotMatch(refused.text, /outcome_unknown|may have/);
+    }
+    const ran = await call(directory, name, {
+      endpointId: 'abc123ownendpoint',
+      ...rest,
+    });
+    assert.ok(!ran.isError, `${name}: ${ran.text}`);
+  }
+  await directory.close();
+  assert.equal(state.submitted.length, 3);
+});
+
+test('a failed catalog refresh never lets a hosted media model through', async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const state = stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  const run = async (endpointId: string) => {
+    const { isError, text } = await call(directory, 'run-endpoint', {
+      endpointId,
+      input: {},
+    });
+    return isError ? text : 'ran';
+  };
+
+  assert.ok(
+    (await run('video-model')).includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR)
+  );
+  assert.equal(state.catalogCalls, 1);
+  // new-model is not in the catalog yet, so with a current copy it runs.
+  assert.equal(await run('new-model'), 'ran');
+
+  // Inside the cache window nothing is fetched again.
+  now += 60_000;
+  assert.ok(
+    (await run('image-model')).includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR)
+  );
+  assert.equal(state.catalogCalls, 1);
+  assert.equal(state.ownershipCalls, 0);
+
+  // Past it the catalog is down. What the last copy lists is still refused.
+  now += 10 * 60_000;
+  state.catalog = CATALOG_DOWN;
+  assert.ok(
+    (await run('video-model')).includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR)
+  );
+  // An id it does not list may have become a hosted image model since, so it
+  // no longer runs on the copy's say-so; neither does a hosted text model.
+  assert.match(await run('new-model'), /Nothing was sent to Runpod/);
+  assert.match(await run('text-model'), /Nothing was sent to Runpod/);
+  // The caller's own endpoint is proven by the account lookup and runs.
+  assert.equal(await run('abc123ownendpoint'), 'ran');
+  assert.ok(state.catalogCalls > 1, 'a refresh was attempted');
+
+  // The catalog returns with new-model listed as an image model.
+  state.catalog = () =>
+    Response.json({
+      data: {
+        allAiApiPublicConfigs: [
+          ...CATALOG,
+          {
+            ...CATALOG[1],
+            id: 'cfg-new-model',
+            aiApiId: 'new-model',
+          },
+        ],
+      },
+    });
+  assert.ok((await run('new-model')).includes(NON_TEXT_PUBLIC_ENDPOINT_ERROR));
+  assert.equal(await run('text-model'), 'ran');
+  await directory.close();
+  assert.equal(state.submitted.length, 3);
+});
+
+test('concurrent directory job calls share one catalog request', async (t) => {
+  const state = stubRunpod(t);
+  const directory = await connect({ profile: 'directory' });
+  const results = await Promise.all(
+    Array.from({ length: 20 }, (_, index) =>
+      call(directory, 'run-endpoint', {
+        endpointId: index % 2 ? 'video-model' : 'abc123ownendpoint',
+        input: {},
+      })
+    )
+  );
+  await directory.close();
+  assert.equal(state.catalogCalls, 1);
+  assert.equal(results.filter((result) => result.isError).length, 10);
+  assert.equal(state.submitted.length, 10);
+});
+
+test('a slow catalog does not add to the hosted runsync hold', async (t) => {
+  // Time the catalog check took comes out of the wait, on the hosted server.
+  const budget = HTTP_LONG_POLL_BUDGET_MS;
+  const hosted = (args: Record<string, unknown>, elapsedMs: number) =>
+    deductFromRunsyncWait(args, elapsedMs, true).wait;
+  assert.equal(hosted({}, 8_000), budget - 8_000);
+  assert.equal(hosted({ wait: 20_000 }, 8_000), 12_000);
+  assert.equal(hosted({ wait: 300_000 }, 8_000), budget - 8_000);
+  assert.equal(hosted({ wait: 2_000 }, 8_000), 1_000, 'never below the floor');
+  assert.equal(hosted({ wait: 'soon' }, 8_000), 'soon', 'left for the handler');
+  assert.equal(hosted({}, 0), undefined, 'no check, no change');
+  assert.equal(deductFromRunsyncWait({}, 8_000, false).wait, undefined);
+
+  // And the check itself gives up on a catalog that does not answer in time.
+  let release: (response: Response) => void = () => {};
+  const state = stubRunpod(
+    t,
+    () => new Promise<Response>((resolve) => (release = resolve)),
+    20
+  );
+  const directory = await connect({ profile: 'directory' });
+  const startedAt = Date.now();
+  const refused = await call(directory, 'runsync-endpoint', {
+    endpointId: 'mystery-model',
+    input: {},
+  });
+  assert.ok(refused.isError);
+  assert.match(refused.text, /Nothing was sent to Runpod/);
+  assert.ok(Date.now() - startedAt < 2_000, 'did not wait for the catalog');
+  assert.equal(state.submitted.length, 0);
+  // The caller's own endpoint does not depend on the catalog answering.
+  const own = await call(directory, 'runsync-endpoint', {
+    endpointId: 'abc123ownendpoint',
+    input: {},
+  });
+  assert.ok(!own.isError, own.text);
+
+  // The refresh that was started finishes for the next caller.
+  release(CATALOG_UP());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const ran = await call(directory, 'runsync-endpoint', {
+    endpointId: 'text-model',
+    input: {},
+  });
+  await directory.close();
+  assert.ok(!ran.isError, ran.text);
+  assert.equal(state.catalogCalls, 1);
 });

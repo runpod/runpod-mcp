@@ -38,11 +38,15 @@ import { serializeResult } from './serialize.js';
 import { getCapacity } from './tools/capacity.js';
 import { setEndpointGpus } from './tools/endpoint-gpus.js';
 import { hubTools } from './tools/hub.js';
-import { jobTools } from './tools/jobs.js';
+import { deductFromRunsyncWait, jobTools } from './tools/jobs.js';
 import { listEndpoints } from './tools/list-endpoints.js';
 import { listTemplates } from './tools/list-templates.js';
 import { logTools } from './tools/logs.js';
-import { listPublicEndpoints } from './tools/public-endpoints.js';
+import {
+  listPublicEndpoints,
+  listPublicEndpointsTextOnly,
+  refuseNonTextPublicEndpoint,
+} from './tools/public-endpoints.js';
 import {
   GUIDE_URI_PREFIX,
   findGuideResource,
@@ -212,7 +216,12 @@ export function createSpecgenServer(
   // downstream (list, routing) reads this, so a disabled tool is truly absent,
   // not present-and-failing.
   const servedCuratedTools: CuratedTool[] = [
-    ...curatedTools,
+    // The directory profile serves text models only (see public-endpoints.ts).
+    ...curatedTools.map((tool) =>
+      directory && tool === listPublicEndpoints
+        ? listPublicEndpointsTextOnly
+        : tool
+    ),
     ...(opts.search ? [createSearchDocsTool(opts.search)] : []),
     ...(alp ? createAlpTools(alp) : []),
     ...(directory ? podTransitionTools : []),
@@ -422,12 +431,29 @@ export function createSpecgenServer(
           };
       }
     }
+    // The directory profile does not run hosted image, video or audio models,
+    // whether the job is new or a retry of an earlier one.
+    const gated =
+      directory &&
+      !rejected &&
+      !schemaRejected &&
+      HOSTED_MODEL_GATED_TOOLS.has(request.params.name);
+    const gateStartedAt = Date.now();
+    const mediaRejected = gated
+      ? await refuseNonTextPublicEndpoint(ctx, args.endpointId)
+      : null;
+    // The lookup's time comes out of a runsync hold, not on top of it.
+    const handlerArgs =
+      gated && request.params.name === 'runsync-endpoint'
+        ? deductFromRunsyncWait(curatedArgs, Date.now() - gateStartedAt)
+        : curatedArgs;
     const result =
       rejected ??
       schemaRejected ??
+      mediaRejected ??
       (await runTool(() =>
         curated
-          ? curated.handler(ctx, curatedArgs)
+          ? curated.handler(ctx, handlerArgs)
           : dispatchTool(generated, request.params.name, args)
       ));
     logToolCall({
@@ -599,6 +625,12 @@ const JOB_OUTCOME_UNKNOWN_HINT =
 const RETRY_JOB_OUTCOME_UNKNOWN_HINT =
   'Runpod may have requeued this Serverless job even though its response failed. Do not retry it again yet. Check get-job-status with the endpoint and job IDs you supplied, or check the Runpod console. If you cannot confirm the outcome, stop and ask the user to verify before retrying.';
 const JOB_SUBMISSION_TOOLS = new Set(['run-endpoint', 'runsync-endpoint']);
+// Tools that start work on an endpoint, which the directory profile checks
+// against the Public Endpoint catalog before they run.
+const HOSTED_MODEL_GATED_TOOLS = new Set([
+  ...JOB_SUBMISSION_TOOLS,
+  'retry-job',
+]);
 
 function withRecoveryHint(
   result: ToolResult,
