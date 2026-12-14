@@ -34,8 +34,8 @@ importers:
         specifier: ^2.29.6
         version: 2.29.7(@types/node@20.19.24)
       '@runpod/typescript-api-sdk':
-        specifier: ^2.1.0
-        version: 2.1.0
+        specifier: ^2.2.0
+        version: 2.2.0
       '@types/node':
         specifier: ^20.10.5
         version: 20.19.24
@@ -523,8 +523,8 @@ packages:
     resolution: {integrity: sha512-x7Iyuh3cRqo2nFSOMLFuYOZRRW+hBxRPLvWppsJIueHDbOoGmtcP+f3ZI7c3KuG9hllYCypKSfg5Fs1qhl9pZw==}
     engines: {node: '>=20.10'}
 
-  '@runpod/typescript-api-sdk@2.1.0':
-    resolution: {integrity: sha512-QkynuawuDLuNCSxFS2Tav9k3HQBi2rm3qFhxRSQL0Tm64xC2szMwunXdQ8ILEXDYX56mImzqJV3gxpSMhVHI5Q==}
+  '@runpod/typescript-api-sdk@2.2.0':
+    resolution: {integrity: sha512-I3DTGFggXKT/i2zniZqGivhB1P0P5fDVZam9CKYKQYys19ND2ZFJeehAsymOn01jL+R7FV4kyPXpH+9VMATRyA==}
     engines: {node: '>=20'}
 
   '@types/estree@1.0.8':
@@ -2193,7 +2193,7 @@ snapshots:
 
   '@runpod/plugin-knowledge@2.6.0': {}
 
-  '@runpod/typescript-api-sdk@2.1.0':
+  '@runpod/typescript-api-sdk@2.2.0':
     dependencies:
       openapi-fetch: 0.17.0
       structured-headers: 2.1.1

@@ -463,6 +463,11 @@ propertyDescriptions:
     Storage mounts for containers from this template: a single `persistent`
     mount only (`network` is rejected). On update, omitting `mounts` or
     sending `{}` leaves the existing mount unchanged.
+  BaseContainerConfig.disk: >-
+    Container disk size in GB. A container restart erases this disk.
+    Changing a Pod's mounts with `update-pod` restarts its container.
+    For CPU instances, the maximum is the vCPU count times
+    `maxContainerDiskGbPerVcpu` from `list-cpu-types`.
   BaseContainerConfig.args: >-
     The container's command as one raw string: a bare shell string is treated
     as CMD and split into arguments; a JSON object

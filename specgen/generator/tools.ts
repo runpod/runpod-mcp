@@ -562,7 +562,11 @@ function buildTool(
   const required: string[] = [];
   const params: GeneratedToolParam[] = [];
   for (const param of operationParameters(pathItem, op, spec)) {
-    if (param.in !== 'path' && param.in !== 'query')
+    if (
+      param.in !== 'path' &&
+      param.in !== 'query' &&
+      !(param.in === 'header' && param.name === 'Idempotency-Key')
+    )
       throw new Error(
         `Unsupported parameter location ${param.in}: ${op.operationId}`
       );
