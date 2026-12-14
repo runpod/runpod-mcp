@@ -502,3 +502,33 @@ test('no argument description exceeds the per-field cap', () => {
     []
   );
 });
+
+test('create tools send the optional Idempotency-Key as a request header', async () => {
+  const { createRunpodClient } = await import('@runpod/typescript-api-sdk');
+  const { dispatchGeneratedTool } = await import('#src/specgen/dispatch');
+  const seen: Request[] = [];
+  const client = createRunpodClient({
+    apiKey: 'test-key',
+    baseUrl: 'https://example.test',
+    retry: false,
+    fetch: async (input, init) => {
+      seen.push(new Request(input, init));
+      return Response.json({});
+    },
+  });
+
+  for (const name of ['create-pod', 'create-endpoint']) {
+    const tool = generatedTools.find((entry) => entry.name === name)!;
+    for (const key of ['retry-123', null, undefined]) {
+      const result = await dispatchGeneratedTool(client, tool, {
+        body: {},
+        ...(key === undefined ? {} : { 'Idempotency-Key': key }),
+      });
+      assert.ok(result.ok);
+      const request = seen.pop()!;
+      assert.equal(request.headers.get('Idempotency-Key'), key ?? null);
+      assert.equal(new URL(request.url).search, '');
+      assert.deepEqual(await request.json(), {});
+    }
+  }
+});

@@ -28,7 +28,7 @@ const header = `// Code generated from @runpod/typescript-api-sdk/spec/openapi.y
 
 export interface GeneratedToolParam {
   name: string;
-  location: "path" | "query";
+  location: "path" | "query" | "header";
   /** Spec-declared \`explode: false\`: serialize an array as one comma-joined value. */
   explode?: false;
 }

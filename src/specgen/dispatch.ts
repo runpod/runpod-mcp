@@ -128,6 +128,7 @@ export async function dispatchGeneratedTool(
   const required = new Set((tool.inputSchema.required ?? []) as string[]);
   const pathParams: Record<string, unknown> = {};
   const query: Record<string, unknown> = {};
+  const headers: Record<string, string> = {};
   for (const param of tool.params) {
     if (args[param.name] === undefined) continue;
     // Clients that run OpenAI-style strict tool schemas must send every
@@ -145,6 +146,11 @@ export async function dispatchGeneratedTool(
       continue;
     if (param.location === 'path') {
       pathParams[param.name] = args[param.name];
+      continue;
+    }
+    if (param.location === 'header') {
+      const value = args[param.name];
+      if (value !== null) headers[param.name] = String(value);
       continue;
     }
     const value = args[param.name];
@@ -199,6 +205,7 @@ export async function dispatchGeneratedTool(
   const verbs = client as unknown as Record<string, VerbCall>;
   const { data, error, response } = await verbs[tool.method](tool.path, {
     params: { path: pathParams, query },
+    headers,
     ...(tool.hasBody && requestBody !== undefined ? { body: requestBody } : {}),
     // openapi-fetch parses a success body as JSON by default, which throws on
     // a Markdown README. Error bodies are still parsed as JSON when they are.

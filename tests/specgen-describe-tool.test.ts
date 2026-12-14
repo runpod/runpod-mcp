@@ -37,7 +37,11 @@ test('a schemaOnDemand tool lists its call shape; describe-tool serves the defin
   const { tools } = await client.listTools();
   const listed = tools.find((tool) => tool.name === 'create-endpoint')!;
   const schema = listed.inputSchema as Schema;
-  assert.deepEqual(Object.keys(schema.properties as Schema), ['body']);
+  assert.deepEqual(Object.keys(schema.properties as Schema).sort(), [
+    'Idempotency-Key',
+    'body',
+  ]);
+  assert.deepEqual(schema.required, ['body']);
   const body = (schema.properties as Record<string, Schema>).body;
   assert.equal(body.type, 'object');
   assert.equal(body.properties, undefined);

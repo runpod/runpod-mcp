@@ -2,7 +2,7 @@
 
 export interface GeneratedToolParam {
   name: string;
-  location: 'path' | 'query';
+  location: 'path' | 'query' | 'header';
   /** Spec-declared `explode: false`: serialize an array as one comma-joined value. */
   explode?: false;
 }
@@ -273,7 +273,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
@@ -646,7 +646,12 @@ export const generatedTools: GeneratedTool[] = [
       "Create a Serverless endpoint. Billable while its workers run, at the worker's hourly price. Worker hardware is either the gpu object (gpu.pools takes Serverless pool ids such as ADA_24, and gpu.count sets GPUs per worker) or the cpu array of CPU flavor configurations. type and scaling are required and set the request-routing model. Workers cold-start on their first job, which commonly takes minutes.",
     method: 'POST',
     path: '/v2/serverless',
-    params: [],
+    params: [
+      {
+        name: 'Idempotency-Key',
+        location: 'header',
+      },
+    ],
     hasBody: true,
     annotations: {
       readOnlyHint: false,
@@ -658,6 +663,12 @@ export const generatedTools: GeneratedTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        'Idempotency-Key': {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          description: 'Makes the create safe to retry after a lost response.',
+        },
         body: {
           $ref: '#/$defs/CreateEndpointRequest',
           type: 'object',
@@ -702,7 +713,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
@@ -852,7 +863,11 @@ export const generatedTools: GeneratedTool[] = [
             {
               if: {
                 not: {
-                  required: ['templateId'],
+                  anyOf: [
+                    {
+                      required: ['templateId'],
+                    },
+                  ],
                 },
               },
               then: {
@@ -1578,7 +1593,12 @@ export const generatedTools: GeneratedTool[] = [
       'Create a GPU or CPU Pod. Billable from creation until it is stopped or terminated. GPU selection is the gpu object: gpu.id takes a GPU type id such as "NVIDIA GeForce RTX 4090", and gpu.count sets the number of GPUs. Cloud tier and data center choices limit which machines can host it.',
     method: 'POST',
     path: '/v2/pods',
-    params: [],
+    params: [
+      {
+        name: 'Idempotency-Key',
+        location: 'header',
+      },
+    ],
     hasBody: true,
     annotations: {
       readOnlyHint: false,
@@ -1590,6 +1610,12 @@ export const generatedTools: GeneratedTool[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        'Idempotency-Key': {
+          type: 'string',
+          minLength: 1,
+          maxLength: 128,
+          description: 'Makes the create safe to retry after a lost response.',
+        },
         body: {
           $ref: '#/$defs/CreatePodRequest',
           type: 'object',
@@ -1634,7 +1660,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
@@ -1813,6 +1839,23 @@ export const generatedTools: GeneratedTool[] = [
               },
             },
             {
+              if: {
+                required: ['queue'],
+              },
+              then: {
+                not: {
+                  anyOf: [
+                    {
+                      required: ['stopAt'],
+                    },
+                    {
+                      required: ['restarts'],
+                    },
+                  ],
+                },
+              },
+            },
+            {
               type: 'object',
               required: ['name'],
               description:
@@ -1880,6 +1923,16 @@ export const generatedTools: GeneratedTool[] = [
                 },
                 queue: {
                   $ref: '#/$defs/PodQueueOptions',
+                },
+                stopAt: {
+                  type: 'string',
+                  format: 'date-time',
+                  description:
+                    'RFC 3339 timestamp with a timezone offset, in the future. The pod will be automatically stopped at this time if set.',
+                  examples: ['2026-11-16T21:00:00Z'],
+                },
+                restarts: {
+                  $ref: '#/$defs/PodRestartsInput',
                 },
               },
             },
@@ -2079,6 +2132,54 @@ export const generatedTools: GeneratedTool[] = [
             },
           },
           unevaluatedProperties: false,
+        },
+        PodRestartPolicy: {
+          type: 'string',
+          description:
+            "What happens when the container's main process exits. `ALWAYS` — restart after any exit, up to `restarts.max` times (default). `ON_FAILURE` — restart only after a non-zero exit, up to `restarts.max` times. `NEVER` — never restart.",
+          enum: ['ALWAYS', 'ON_FAILURE', 'NEVER'],
+        },
+        PodRestartsInput: {
+          type: 'object',
+          additionalProperties: false,
+          if: {
+            required: ['policy'],
+            properties: {
+              policy: {
+                const: 'NEVER',
+              },
+            },
+          },
+          then: {
+            not: {
+              required: ['max'],
+              properties: {
+                max: {
+                  type: 'integer',
+                },
+              },
+            },
+          },
+          properties: {
+            policy: {
+              allOf: [
+                {
+                  $ref: '#/$defs/PodRestartPolicy',
+                },
+              ],
+              default: 'ALWAYS',
+            },
+            max: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 2147483647,
+              description: 'Not allowed with `policy: NEVER`. Omit for no cap.',
+            },
+            terminateOnExit: {
+              type: 'boolean',
+              default: false,
+            },
+          },
         },
       },
     },
@@ -2355,7 +2456,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
@@ -2646,7 +2747,7 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Delete global volume',
     operationId: 'deleteGlobalVolume',
     description:
-      'Delete a global volume. Permanently deletes a global volume and its stored data. Fails with `409` while the volume is still mounted: terminate every pod that mounts it (stopped pods count) and detach it from every serverless endpoint first. Nothing is detached or terminated on your behalf.',
+      'Delete a global volume. Permanently deletes a global volume and its stored data. Fails with `409` while the volume is still mounted: terminate every pod that mounts it (stopped pods count) and detach it from every serverless endpoint first. It also fails with `409` while volumes forked from it exist; delete them first. Nothing is detached, terminated or deleted on your behalf.',
     method: 'DELETE',
     path: '/v2/global-volumes/{id}',
     params: [
@@ -5473,7 +5574,7 @@ export const generatedTools: GeneratedTool[] = [
     title: 'List data centers',
     operationId: 'listDataCenters',
     description:
-      'List data centers. Returns available data center locations with region, compliance, supported network volume tiers, and global networking support. Use include=GPU_AVAILABILITY or include=CPU_AVAILABILITY to add per-resource availability arrays to each data center. The regions, networkVolumeTypes, compliance, and globalNetwork query parameters filter the list before it is returned.',
+      'List data centers. Returns available data center locations with region, compliance, supported network volume tiers and their prices, pod disk prices, and global networking support. Use include=GPU_AVAILABILITY or include=CPU_AVAILABILITY to add per-resource availability arrays to each data center. The regions, networkVolumeTypes, compliance, and globalNetwork query parameters filter the list before it is returned.',
     method: 'GET',
     path: '/v2/catalog/datacenters',
     params: [
@@ -7272,9 +7373,25 @@ export const generatedTools: GeneratedTool[] = [
           type: 'object',
           additionalProperties: false,
           required: ['action'],
+          if: {
+            required: ['stopAt'],
+          },
+          then: {
+            properties: {
+              action: {
+                const: 'start',
+              },
+            },
+          },
           properties: {
             action: {
               $ref: '#/$defs/PodAction',
+            },
+            stopAt: {
+              type: 'string',
+              format: 'date-time',
+              description:
+                'When to stop the started pod automatically, in the future. Valid only with `"action": "start"`; a `start` without it starts the pod with no automatic stop.',
             },
           },
         },
@@ -7536,7 +7653,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
@@ -8408,7 +8525,7 @@ export const generatedTools: GeneratedTool[] = [
     title: 'Update Pod',
     operationId: 'updatePod',
     description:
-      "Update a pod. Partially updates a pod's configuration. This is a PATCH: only the fields present in the body are changed, and omitted fields are left untouched. Use empty values only when you explicitly mean to clear a field (for example, set `registry` to `null` or set `ports` to `[]`). See `UpdatePodRequest` for the full body. Mutable fields: `name`, `image`, `args`, `disk`, `ports`, `env`, `registry`, `mounts`, `locked`, and `globalNetworking`. Some changes apply immediately while others (e.g. `globalNetworking`) take effect on the pod's next start/restart, as noted on the individual fields. Volumes can be mounted, moved, or unmounted after creation through `mounts`, one entry per volume; see `UpdatePodMounts` for the rules. Pods that belong to a Cluster cannot be updated here — manage them through `/v2/clusters/{id}`. Returns `200` with the full updated pod.",
+      "Update a pod. Partially updates a pod's configuration. This is a PATCH: only the fields present in the body are changed, and omitted fields are left untouched. Use empty values only when you explicitly mean to clear a field (for example, set `registry` to `null` or set `ports` to `[]`). See `UpdatePodRequest` for the full body. Mutable fields: `name`, `image`, `args`, `disk`, `ports`, `env`, `registry`, `mounts`, `locked`, and `globalNetworking`. Some changes apply immediately while others (e.g. `globalNetworking`) take effect on the pod's next start/restart, as noted on the individual fields. Volumes can be mounted, moved, or unmounted after creation through `mounts`, one entry per volume; see `UpdatePodMounts` for the rules — any `mounts` change restarts the pod's container immediately and wipes its ephemeral container disk (`disk`), with no confirmation step and no way to recover what was on it. Pods that belong to a Cluster cannot be updated here — manage them through `/v2/clusters/{id}`. Returns `200` with the full updated pod.",
     method: 'PATCH',
     path: '/v2/pods/{id}',
     params: [
@@ -8476,7 +8593,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
@@ -8627,6 +8744,77 @@ export const generatedTools: GeneratedTool[] = [
             },
           },
         },
+        PodRestartPolicy: {
+          type: 'string',
+          description:
+            "What happens when the container's main process exits. `ALWAYS` — restart after any exit, up to `restarts.max` times (default). `ON_FAILURE` — restart only after a non-zero exit, up to `restarts.max` times. `NEVER` — never restart.",
+          enum: ['ALWAYS', 'ON_FAILURE', 'NEVER'],
+        },
+        PodRestartsPatch: {
+          type: 'object',
+          additionalProperties: false,
+          minProperties: 1,
+          if: {
+            required: ['policy'],
+            properties: {
+              policy: {
+                const: 'NEVER',
+              },
+            },
+          },
+          then: {
+            not: {
+              required: ['max'],
+              properties: {
+                max: {
+                  type: 'integer',
+                },
+              },
+            },
+          },
+          description:
+            'A missing field is left unchanged. `null` resets a field to its default.',
+          properties: {
+            policy: {
+              anyOf: [
+                {
+                  $ref: '#/$defs/PodRestartPolicy',
+                },
+                {
+                  type: 'null',
+                },
+              ],
+              'x-go-type': 'nullable.Nullable[PodRestartPolicy]',
+              'x-go-type-import': {
+                path: 'github.com/oapi-codegen/nullable',
+              },
+              'x-go-type-skip-optional-pointer': true,
+              description:
+                '`null` resets to `ALWAYS`. `NEVER` also removes the cap.',
+            },
+            max: {
+              type: ['integer', 'null'],
+              minimum: 1,
+              maximum: 2147483647,
+              'x-go-type': 'nullable.Nullable[int]',
+              'x-go-type-import': {
+                path: 'github.com/oapi-codegen/nullable',
+              },
+              'x-go-type-skip-optional-pointer': true,
+              description:
+                "`null` removes the cap. Not allowed when the resulting policy is `NEVER`. On its own, it applies to the pod's current policy.",
+            },
+            terminateOnExit: {
+              type: ['boolean', 'null'],
+              'x-go-type': 'nullable.Nullable[bool]',
+              'x-go-type-import': {
+                path: 'github.com/oapi-codegen/nullable',
+              },
+              'x-go-type-skip-optional-pointer': true,
+              description: '`null` resets to `false`.',
+            },
+          },
+        },
         UpdatePodMounts: {
           type: 'object',
           additionalProperties: false,
@@ -8695,6 +8883,34 @@ export const generatedTools: GeneratedTool[] = [
                   description:
                     "ID of a pod template whose container settings (image, args, disk, ports, env, registry; not mounts) are applied as if sent in this PATCH body; explicit body fields win. `env` merges template and body per key (body wins) and replaces the pod's existing env. Applied once; must be a non-serverless template you can access.",
                   examples: ['30zmvf89kd'],
+                },
+                stopAt: {
+                  type: ['string', 'null'],
+                  format: 'date-time',
+                  'x-go-type': 'nullable.Nullable[time.Time]',
+                  'x-go-type-import': {
+                    path: 'github.com/oapi-codegen/nullable',
+                  },
+                  'x-go-type-skip-optional-pointer': true,
+                  description:
+                    'Set, change or clear (`null`) the time the pod is stopped automatically. RFC 3339 with a timezone offset, in the future. Rejected on a stopped pod. `stopAt` and `restarts` never restart the pod.',
+                },
+                restarts: {
+                  anyOf: [
+                    {
+                      $ref: '#/$defs/PodRestartsPatch',
+                    },
+                    {
+                      type: 'null',
+                    },
+                  ],
+                  'x-go-type': 'nullable.Nullable[PodRestartsPatch]',
+                  'x-go-type-import': {
+                    path: 'github.com/oapi-codegen/nullable',
+                  },
+                  'x-go-type-skip-optional-pointer': true,
+                  description:
+                    "Fields inside are merged into the pod's current values. `null` resets `policy`, `max` and `terminateOnExit` to their defaults.",
                 },
               },
             },
@@ -9018,7 +9234,7 @@ export const generatedTools: GeneratedTool[] = [
               type: 'integer',
               minimum: 1,
               description:
-                'Container disk in GB (ephemeral, wiped on restart). On CPU, bounded by the selected vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`; a larger value is a 400.',
+                "Container disk size in GB. A container restart erases this disk. Changing a Pod's mounts with `update-pod` restarts its container. For CPU instances, the maximum is the vCPU count times `maxContainerDiskGbPerVcpu` from `list-cpu-types`.",
               examples: [50],
             },
             env: {
