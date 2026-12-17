@@ -33,7 +33,7 @@ const MARKER = /^["']?\[redacted:[a-z_]+\]["']?$/;
 
 // ---- Stage A: anchored credential shapes --------------------------------
 
-const CREDENTIAL_PATTERNS: Array<{ name: string; re: RegExp }> = [
+const CREDENTIAL_PATTERNS: { name: string; re: RegExp }[] = [
   // Runpod API keys.
   { name: 'runpod_key', re: /\brpa_[A-Za-z0-9]{16,}\b/g },
   // Bearer credentials pasted with their header.
@@ -386,8 +386,9 @@ export function redactEmails(text: string): ScrubResult {
       if (
         domain.toLowerCase() === RUNPOD_SSH_HOST ||
         (local === 'git' && (next === ':' || next === '/'))
-      )
+      ) {
         return address;
+      }
       redactions++;
       return '[redacted:email]';
     }

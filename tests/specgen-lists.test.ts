@@ -427,8 +427,9 @@ function pagedApi(all: Row[], calls: Call[]) {
       const after = url.searchParams.get('cursor');
       const found = after ? all.findIndex((row) => row.id === after) : -1;
       // Like the real API: an unknown cursor or a limit over 100 is refused.
-      if ((after && found === -1) || limit > MAX_LIST_LIMIT)
+      if ((after && found === -1) || limit > MAX_LIST_LIMIT) {
         return Response.json({ status: 400 }, { status: 400 });
+      }
       const start = found + 1;
       const pods = all.slice(start, start + limit);
       const more = start + pods.length < all.length;

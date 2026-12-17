@@ -64,12 +64,13 @@ test('every tool reaches the client with its hints, idempotentHint false left ou
       `${tool.name}.idempotentHint is false and must be left out`
     );
     assert.equal(annotations.openWorldHint, !localToolNames.has(tool.name));
-    if (annotations.readOnlyHint)
+    if (annotations.readOnlyHint) {
       assert.equal(
         annotations.destructiveHint,
         false,
         `${tool.name} cannot be both read-only and destructive`
       );
+    }
   }
 });
 

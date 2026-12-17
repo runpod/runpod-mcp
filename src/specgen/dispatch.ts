@@ -79,9 +79,7 @@ export function validateArguments(
       },
     };
   }
-  const allowed = new Set(
-    Object.keys((inputSchema.properties ?? {}) as Record<string, unknown>)
-  );
+  const allowed = new Set(Object.keys(inputSchema.properties ?? {}));
   const unknown = Object.keys(args).filter((name) => !allowed.has(name));
   if (unknown.length) {
     return {
@@ -142,8 +140,9 @@ export async function dispatchGeneratedTool(
       param.location === 'query' &&
       !required.has(param.name) &&
       isEmptyValue(args[param.name])
-    )
+    ) {
       continue;
+    }
     if (param.location === 'path') {
       pathParams[param.name] = args[param.name];
       continue;
@@ -184,7 +183,7 @@ export async function dispatchGeneratedTool(
   }
 
   const sent = tool.hasBody ? bodyAsSent(tool, args.body) : { body: args.body };
-  if (!sent)
+  if (!sent) {
     return {
       ok: false,
       status: 400,
@@ -193,6 +192,7 @@ export async function dispatchGeneratedTool(
           'The body argument arrived as a string that is not valid JSON. Send body as an object.',
       },
     };
+  }
   const requestBody = sent.body;
 
   // openapi-fetch is typed per literal path; generated dispatch is generic by
@@ -248,13 +248,14 @@ function pagedList(
     [list.rows]: page,
     pagination,
   });
-  if (request)
+  if (request) {
     return pageFromApi(
       rows,
       body.pagination as Parameters<typeof pageFromApi>[1],
       request,
       build
     );
+  }
   return pageInMemory(name, rows, args, build, list.defaultLimit);
 }
 
@@ -338,8 +339,9 @@ function resolveSchema(
   const node = asSchema(schema);
   if (!node || depth > 16) return node;
   const ref = node.$ref;
-  if (typeof ref === 'string' && ref.startsWith('#/$defs/'))
+  if (typeof ref === 'string' && ref.startsWith('#/$defs/')) {
     return resolveSchema(defs[ref.slice('#/$defs/'.length)], defs, depth + 1);
+  }
   return node;
 }
 
@@ -355,8 +357,9 @@ function branches(
   const out = [node];
   for (const key of ['allOf', 'anyOf', 'oneOf']) {
     const list = node[key];
-    if (Array.isArray(list))
+    if (Array.isArray(list)) {
       for (const sub of list) out.push(...branches(sub, defs, depth + 1));
+    }
   }
   return out;
 }
@@ -365,8 +368,9 @@ function types(schemas: Schema[]): Set<string> {
   const out = new Set<string>();
   for (const s of schemas) {
     if (typeof s.type === 'string') out.add(s.type);
-    else if (Array.isArray(s.type))
+    else if (Array.isArray(s.type)) {
       for (const t of s.type) if (typeof t === 'string') out.add(t);
+    }
   }
   return out;
 }
@@ -394,8 +398,9 @@ export function coerceScalars(
       const n = Number(value);
       if (allowed.has('number') || Number.isInteger(n)) return n;
     }
-    if (allowed.has('boolean') && (value === 'true' || value === 'false'))
+    if (allowed.has('boolean') && (value === 'true' || value === 'false')) {
       return value === 'true';
+    }
     return value;
   }
 
@@ -415,8 +420,9 @@ export function coerceScalars(
     for (const s of applicable) {
       const props = asSchema(s.properties);
       if (props && key in props) childSchemas.push(props[key]);
-      else if (asSchema(s.additionalProperties))
+      else if (asSchema(s.additionalProperties)) {
         childSchemas.push(s.additionalProperties);
+      }
     }
     out[key] = childSchemas.length
       ? coerceScalars(child, { anyOf: childSchemas }, defs, depth + 1)

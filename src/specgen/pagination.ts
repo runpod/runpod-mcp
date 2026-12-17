@@ -161,8 +161,9 @@ function readCursor(
 ): { ok: true; position?: Position } | typeof INVALID_CURSOR {
   const raw = args.cursor;
   if (raw === undefined || raw === null || raw === '') return { ok: true };
-  if (typeof raw !== 'string' || !raw.startsWith(CURSOR_PREFIX))
+  if (typeof raw !== 'string' || !raw.startsWith(CURSOR_PREFIX)) {
     return INVALID_CURSOR;
+  }
   const [body, checksum] = raw.slice(CURSOR_PREFIX.length).split('.');
   if (!body || checksum !== hash(body, 6)) return INVALID_CURSOR;
   try {
@@ -204,9 +205,9 @@ function fittingRows<T>(rows: T[], build: (page: T[]) => unknown): number {
   let high = rows.length;
   while (low < high) {
     const middle = Math.ceil((low + high) / 2);
-    if (resultBytes(build(rows.slice(0, middle))) <= PAGE_BUDGET_BYTES)
+    if (resultBytes(build(rows.slice(0, middle))) <= PAGE_BUDGET_BYTES) {
       low = middle;
-    else high = middle - 1;
+    } else high = middle - 1;
   }
   return low;
 }
@@ -346,8 +347,9 @@ export function pageFromApi<T>(
   if (
     api?.hasNextPage === true &&
     (!api.nextCursor || api.nextCursor === request.query.cursor)
-  )
+  ) {
     return NO_API_CURSOR;
+  }
   const { skip, q, query, limit } = request;
   // Only a re-read API page (skip > 0) can have shifted under the cursor.
   const changed = skip > 0 && changedBefore(rows, skip, request.mark);

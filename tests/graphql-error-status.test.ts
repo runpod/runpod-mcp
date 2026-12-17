@@ -12,11 +12,11 @@ import { HttpError } from '#src/specgen/clients/http-error';
 // {"errors":[{"message":"Unauthorized","extensions":{"code":"UNAUTHORIZED"}}],"data":{"pod":null}}
 // with status 200. A tool failure must not carry that 200 forward.
 function graphqlReply(body: unknown): typeof fetch {
-  return (async () =>
+  return async () =>
     new Response(JSON.stringify(body), {
       status: 200,
       headers: { 'content-type': 'application/json' },
-    })) as typeof fetch;
+    });
 }
 
 async function statusOf(promise: Promise<unknown>): Promise<number> {
@@ -30,7 +30,7 @@ async function statusOf(promise: Promise<unknown>): Promise<number> {
 }
 
 test('GraphQL errors on an HTTP 200 map to a failure status from their code', async () => {
-  const cases: Array<[string | undefined, number]> = [
+  const cases: [string | undefined, number][] = [
     ['UNAUTHENTICATED', 401],
     ['UNAUTHORIZED', 403],
     ['FORBIDDEN', 403],
@@ -97,9 +97,7 @@ test('a GraphQL error on a curated tool reaches the agent with a recovery hint',
       arguments: {},
     });
     assert.equal(result.isError, true);
-    const payload = JSON.parse(
-      (result.content as Array<{ text: string }>)[0].text
-    );
+    const payload = JSON.parse((result.content as { text: string }[])[0].text);
     assert.match(payload.error, /Something went wrong/);
     assert.ok(payload.hint, 'expected a recovery hint on the failed call');
   } finally {
@@ -135,9 +133,7 @@ test('a RUNPOD input error reaches the agent as a 400 with a fix-the-input hint'
       arguments: {},
     });
     assert.equal(result.isError, true);
-    const payload = JSON.parse(
-      (result.content as Array<{ text: string }>)[0].text
-    );
+    const payload = JSON.parse((result.content as { text: string }[])[0].text);
     // The shape hint is served only for a 400 or 422.
     assert.match(payload.hint, /Input shape mismatch/);
     assert.doesNotMatch(payload.hint, /Upstream Runpod error/);

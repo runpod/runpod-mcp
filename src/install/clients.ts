@@ -1,7 +1,7 @@
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
-import { execSync, spawnSync } from 'child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { execSync, spawnSync } from 'node:child_process';
 import * as jsonc from 'jsonc-parser';
 import { hostedMcpBase } from '../_shared/hosts.js';
 
@@ -32,13 +32,13 @@ export interface McpClient {
   // Human-readable label shown in the picker.
   name: string;
   // True when the client appears to be installed on this machine.
-  detect(): Promise<boolean>;
+  detect: () => Promise<boolean>;
   // Write (or update) the Runpod server entry in the client's config.
-  add(mode: AddMode): Promise<AddResult>;
+  add: (mode: AddMode) => Promise<AddResult>;
   // Remove the Runpod server entry from the client's config.
-  remove(): Promise<AddResult>;
+  remove: () => Promise<AddResult>;
   // Where the config lives, for display and manual fallback.
-  describeTarget(): string;
+  describeTarget: () => string;
   // How this client parses its config, for clients that own a JSON file. Exposed so the
   // per-client wiring is assertable: reverting it to a single shared default left every
   // test green while Cursor was misclassified, because upsertJsonServer was only ever
@@ -698,8 +698,9 @@ export function findClaudeBinary(
     if (
       !path.isAbsolute(candidate.path) &&
       !path.win32.isAbsolute(candidate.path)
-    )
+    ) {
       continue;
+    }
     if (exists(candidate.path)) {
       // `?? undefined` only for the type: candidates is empty when homedir is null.
       const trusted = trustedClaudeBinary(
@@ -908,11 +909,12 @@ export function runClaude(
     encoding: 'utf8',
     env: sanitizedClaudeEnv(),
   });
-  if (result.error)
+  if (result.error) {
     return {
       success: false,
       message: redactSecret(errMessage(result.error), secret),
     };
+  }
   const stdio = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   if (result.status === 0) return { success: true, output: stdio };
   if (result.status === null) {
@@ -998,8 +1000,9 @@ export function absoluteEnvDir(
   if (!value || !value.trim()) return fallback();
   // Check with both flavours: a Windows path is not absolute under path.posix and vice
   // versa, and this module deliberately computes win32 paths on any host for testing.
-  if (!path.isAbsolute(value) && !path.win32.isAbsolute(value))
+  if (!path.isAbsolute(value) && !path.win32.isAbsolute(value)) {
     return fallback();
+  }
   return value;
 }
 

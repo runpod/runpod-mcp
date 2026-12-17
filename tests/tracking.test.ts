@@ -90,11 +90,8 @@ describe('tracking headers', () => {
 describe('createToolContext — tracking User-Agent outbound', () => {
   it('a non-ASCII client name from the handshake goes out sanitized', async () => {
     const original = globalThis.fetch;
-    const seen: Array<string | null> = [];
-    globalThis.fetch = (async (
-      input: RequestInfo | URL,
-      init?: RequestInit
-    ) => {
+    const seen: (string | null)[] = [];
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = new Request(input, init);
       seen.push(request.headers.get('user-agent'));
       const isGraphql = request.url.endsWith('/graphql');
@@ -102,7 +99,7 @@ describe('createToolContext — tracking User-Agent outbound', () => {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
-    }) as typeof fetch;
+    };
     try {
       const ctx = createToolContext({
         apiKey: 'rpa_x',

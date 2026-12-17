@@ -7,7 +7,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { SPEC_PATH } from '../specgen/generator/spec-path.js';
 import { Ajv } from 'ajv';
 import { getTokenizer } from '@anthropic-ai/tokenizer';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -17,6 +16,7 @@ import { listTool, type ListableTool } from '#src/specgen/on-demand';
 import { curatedTools, createSpecgenServer } from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
 import { createSearchDocsTool } from '#src/specgen/tools/search';
+import { SPEC_PATH } from '../specgen/generator/spec-path.js';
 
 const spec = parse(readFileSync(SPEC_PATH, 'utf8'));
 const config = parse(readFileSync('specgen/generator-config.yaml', 'utf8'));
@@ -99,7 +99,7 @@ test('offline handshake: keyless server lists 57 tools; a call 401s as a tool re
   assert.ok(tools.length >= 57, `surface shrank to ${tools.length}`);
   const res = (await client.callTool({ name: 'list-pods', arguments: {} })) as {
     isError?: boolean;
-    content: Array<{ text: string }>;
+    content: { text: string }[];
   };
   assert.equal(res.isError, true);
   assert.match(res.content[0].text, /API key/i);
@@ -417,8 +417,9 @@ function longArgumentDescriptions(tools: Served[]): string[] {
     for (const [key, value] of Object.entries(node)) {
       if (key === 'description' && typeof value === 'string') {
         const tokens = countTokens(value);
-        if (tokens > ARGUMENT_DESCRIPTION_CAP_TOKENS)
+        if (tokens > ARGUMENT_DESCRIPTION_CAP_TOKENS) {
           offenders.push(`${at} (${tokens} tokens)`);
+        }
       } else walk(value, `${at}.${key}`);
     }
   };
@@ -488,8 +489,9 @@ test('every schema pattern is portable', () => {
       walk(value, `${at}.${key}`);
     }
   };
-  for (const tool of [...stdioCuratedTools, ...generatedTools])
+  for (const tool of [...stdioCuratedTools, ...generatedTools]) {
     walk(tool.inputSchema, tool.name);
+  }
   assert.deepEqual(found, []);
 });
 

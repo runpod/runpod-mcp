@@ -40,7 +40,7 @@ async function call(
   args: Record<string, unknown>
 ) {
   const result = await client.callTool({ name, arguments: args });
-  const text = (result.content as { text: string }[])[0]!.text;
+  const text = (result.content as { text: string }[])[0].text;
   return { isError: result.isError === true, body: JSON.parse(text) };
 }
 
@@ -226,7 +226,7 @@ test('a rule with conflict set comes back flagged from both concept tools', asyn
   // tools serve.
   const rule = loadKnowledge().concepts.find(
     (concept) => concept.id === 'machine'
-  )!.rules[0]!;
+  )!.rules[0];
   const saved = rule.conflict;
   const client = await connect();
   rule.conflict = true;

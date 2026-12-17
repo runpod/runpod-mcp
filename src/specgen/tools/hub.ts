@@ -68,7 +68,7 @@ interface HubReleaseConfig {
   gpuIds?: string;
   gpuCount?: number;
   allowedCudaVersions?: string[];
-  env?: Array<{
+  env?: {
     key: string;
     input?: {
       name?: string;
@@ -78,7 +78,7 @@ interface HubReleaseConfig {
       trueValue?: string;
       falseValue?: string;
     };
-  }>;
+  }[];
 }
 
 // The one listings query both hub tools share. `withConfig` pulls in the
@@ -138,8 +138,8 @@ function serializeBoolean(
 export function buildHubEnv(
   config: HubReleaseConfig,
   overrides: Record<string, string>
-): { env: Array<{ key: string; value: string }>; missingRequired: string[] } {
-  const env: Array<{ key: string; value: string }> = [];
+): { env: { key: string; value: string }[]; missingRequired: string[] } {
+  const env: { key: string; value: string }[] = [];
   const missingRequired: string[] = [];
   const remaining = { ...overrides };
 
@@ -444,8 +444,9 @@ export const deployHubRepo: CuratedTool = {
         );
       } catch (error) {
         const failed = await runTool(() => Promise.reject(error));
-        if (failed.requestDelivery !== 'uncertain')
+        if (failed.requestDelivery !== 'uncertain') {
           return { ...failed, beforeEffect: true };
+        }
         return {
           ...failed,
           beforeEffect: true,
@@ -568,15 +569,14 @@ function buildEndpointInput(
       hubReleaseId: release.id,
       type: 'QB',
       gpuIds,
-      gpuCount: (args.gpuCount as number | undefined) ?? config.gpuCount ?? 1,
-      workersMin: (args.workersMin as number | undefined) ?? 0,
-      workersMax: (args.workersMax as number | undefined) ?? null,
-      idleTimeout: (args.idleTimeout as number | undefined) ?? 5,
-      scalerType: (args.scalerType as string | undefined) ?? 'QUEUE_DELAY',
-      scalerValue: (args.scalerValue as number | undefined) ?? 4,
-      executionTimeoutMs:
-        (args.executionTimeoutMs as number | undefined) ?? 600000,
-      flashBootType: (args.flashboot as string | undefined) ?? 'FLASHBOOT',
+      gpuCount: args.gpuCount ?? config.gpuCount ?? 1,
+      workersMin: args.workersMin ?? 0,
+      workersMax: args.workersMax ?? null,
+      idleTimeout: args.idleTimeout ?? 5,
+      scalerType: args.scalerType ?? 'QUEUE_DELAY',
+      scalerValue: args.scalerValue ?? 4,
+      executionTimeoutMs: args.executionTimeoutMs ?? 600000,
+      flashBootType: args.flashboot ?? 'FLASHBOOT',
       locations: null,
       networkVolumeIds: null,
       compliance: [],

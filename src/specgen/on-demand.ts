@@ -55,7 +55,7 @@ export function listTool(
 ): ListedTool {
   const { name, title, inputSchema } = tool;
   const annotations = { title, ...listedAnnotations(tool.annotations) };
-  if (profile === 'directory')
+  if (profile === 'directory') {
     return {
       name,
       title,
@@ -68,9 +68,11 @@ export function listTool(
       ),
       annotations,
     };
+  }
   const { description } = tool;
-  if (!tool.schemaOnDemand)
+  if (!tool.schemaOnDemand) {
     return { name, title, description, inputSchema, annotations };
+  }
   return {
     name,
     title,
@@ -106,8 +108,9 @@ function withoutCredentialExamples(schema: Schema): Schema {
     if (!node || typeof node !== 'object') return node;
     const out: Schema = {};
     for (const [key, value] of Object.entries(node as Schema)) {
-      if (key === 'examples' && CREDENTIAL.test(JSON.stringify(value)))
+      if (key === 'examples' && CREDENTIAL.test(JSON.stringify(value))) {
         continue;
+      }
       out[key] = strip(value);
     }
     return out;
@@ -187,8 +190,9 @@ function shallowProperty(node: Schema, resolve: Resolve): Schema {
     if (itemType !== undefined) out.items = { type: itemType };
   }
   if (Array.isArray(node.enum)) out.enum = node.enum;
-  if (typeof node.description === 'string')
+  if (typeof node.description === 'string') {
     out.description = leadSentence(node.description);
+  }
   return out;
 }
 

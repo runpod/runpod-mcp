@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { restError } from '#src/specgen/clients/rest-result';
 import { createSpecgenServer } from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
@@ -10,8 +11,6 @@ import { createRuntimeClient } from '#src/specgen/clients/runtime';
 import { createGraphqlClient } from '#src/specgen/clients/graphql';
 import { HttpError, missingKeyError } from '#src/specgen/clients/http-error';
 import { collectJobStream } from '#src/specgen/tools/jobs';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 // ============== Upstream HTTP status in every REST error payload ==============
 // A client must tell a Runpod 401/429 from an MCP-side failure, and it reads
@@ -81,8 +80,7 @@ async function callWithUpstream(
   body: string | null
 ): Promise<{ isError: unknown; payload: Record<string, unknown> }> {
   const original = globalThis.fetch;
-  globalThis.fetch = (async () =>
-    new Response(body, { status })) as typeof fetch;
+  globalThis.fetch = async () => new Response(body, { status });
   try {
     const server = createSpecgenServer(
       createToolContext({ apiKey: 'rpa_x', sdkRetry: false })
@@ -118,8 +116,7 @@ describe('runTool — an HttpError result carries the status', () => {
   it('an empty 429 from a log stream reaches the client with status 429', async () => {
     const reader = createSseReader({
       apiKey: 'rpa_x',
-      fetchImpl: (async () =>
-        new Response('', { status: 429 })) as typeof fetch,
+      fetchImpl: async () => new Response('', { status: 429 }),
     });
     const result = await runTool(async () => {
       await reader('https://api.runpod.io/v2/pods/p1/logs', {
@@ -247,11 +244,11 @@ describe('tool result — a text success body', () => {
   it('reaches the MCP client as raw Markdown, not a JSON string', async () => {
     const readme = '# PyTorch 2.8\n\nRun `python app.py`.';
     const original = globalThis.fetch;
-    globalThis.fetch = (async () =>
+    globalThis.fetch = async () =>
       new Response(readme, {
         status: 200,
         headers: { 'content-type': 'text/markdown; charset=utf-8' },
-      })) as typeof fetch;
+      });
     try {
       const server = createSpecgenServer(
         createToolContext({ apiKey: 'rpa_x', sdkRetry: false })

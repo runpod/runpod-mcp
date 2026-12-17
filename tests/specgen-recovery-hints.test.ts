@@ -20,10 +20,10 @@ async function callWith(
 ) {
   const original = globalThis.fetch;
   let requests = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = async () => {
     requests++;
     return respond();
-  }) as typeof fetch;
+  };
   const server = createSpecgenServer(
     createToolContext({ apiKey: 'fake', sdkRetry: false }),
     'test'
@@ -34,9 +34,7 @@ async function callWith(
     await Promise.all([server.connect(st), client.connect(ct)]);
     const result = await client.callTool(call);
     assert.equal(result.isError, true);
-    const body = JSON.parse(
-      (result.content as Array<{ text: string }>)[0].text
-    );
+    const body = JSON.parse((result.content as { text: string }[])[0].text);
     return { body, requests };
   } finally {
     await client.close();

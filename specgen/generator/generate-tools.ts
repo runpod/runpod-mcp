@@ -76,7 +76,7 @@ export const generatedTools: GeneratedTool[] = `;
 
 writeFileSync(
   'src/specgen/generated/tools.gen.ts',
-  header + JSON.stringify(tools, null, 2) + ';\n'
+  `${header + JSON.stringify(tools, null, 2)};\n`
 );
 console.log(
   `generated ${tools.length} tools (${Object.keys(config.exclude ?? {}).length} excluded by config)`

@@ -46,9 +46,7 @@ function parseMetadata(
   if (!metadata) return {};
   try {
     const parsed = JSON.parse(metadata) as unknown;
-    return parsed && typeof parsed === 'object'
-      ? (parsed as PublicEndpointMetadata)
-      : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
@@ -206,7 +204,7 @@ export async function refuseNonTextPublicEndpoint(
 ): Promise<ToolResult | null> {
   if (typeof endpointId !== 'string' || !endpointId) return null;
   const { ids, fresh } = await nonTextEndpointIds(ctx);
-  if (ids?.has(endpointId.toLowerCase()))
+  if (ids?.has(endpointId.toLowerCase())) {
     return {
       ok: false,
       status: 403,
@@ -216,6 +214,7 @@ export async function refuseNonTextPublicEndpoint(
         hint: NON_TEXT_PUBLIC_ENDPOINT_HINT,
       },
     };
+  }
   if (fresh || (await isOwnEndpoint(ctx, endpointId))) return null;
   return {
     ok: false,

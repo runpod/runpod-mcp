@@ -109,15 +109,19 @@ function runTask(
         } catch {
           continue;
         }
-        if (ev.type === 'assistant')
-          for (const b of ev.message?.content ?? [])
+        if (ev.type === 'assistant') {
+          for (const b of ev.message?.content ?? []) {
             if (b.type === 'tool_use') {
               if (String(b.name).includes(task.tool)) usedTool = true;
               else if (!unexpectedTool) unexpectedTool = String(b.name);
             }
-        if (ev.type === 'user')
-          for (const b of ev.message?.content ?? [])
+          }
+        }
+        if (ev.type === 'user') {
+          for (const b of ev.message?.content ?? []) {
             if (b.type === 'tool_result' && b.is_error) toolError = true;
+          }
+        }
         if (ev.type === 'result') {
           answer = (ev.result ?? '').trim();
           runFailed = !!ev.is_error || ev.subtype !== 'success';
@@ -150,8 +154,9 @@ function runTask(
 }
 
 const results = await Promise.all(tasks.map(runTask));
-for (const r of results)
+for (const r of results) {
   console.log(`${r.ok ? 'PASS' : 'FAIL'} ${r.id.padEnd(12)} ${r.why}`);
+}
 const failed = results.filter((r) => !r.ok).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 if (failed) process.exit(1);

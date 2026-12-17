@@ -32,7 +32,7 @@ test('a denying limiter surfaces as a retryable tool error, not a crash', async 
   await Promise.all([server.connect(st), client.connect(ct)]);
   const res = (await client.callTool({ name: 'list-pods', arguments: {} })) as {
     isError?: boolean;
-    content: Array<{ text: string }>;
+    content: { text: string }[];
   };
   assert.equal(res.isError, true);
   const body = JSON.parse(res.content[0].text);
@@ -43,9 +43,9 @@ test('a denying limiter surfaces as a retryable tool error, not a crash', async 
 
 test('the tracking fetch wrapper preserves Headers-instance auth headers', async () => {
   const { createToolContext } = await import('../src/specgen/context.js');
-  const seen: Array<Record<string, string>> = [];
+  const seen: Record<string, string>[] = [];
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     // Headers may arrive inside a Request (openapi-fetch) or via init.
     const h =
       input instanceof Request ? input.headers : new Headers(init?.headers);
@@ -57,7 +57,7 @@ test('the tracking fetch wrapper preserves Headers-instance auth headers', async
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
-  }) as typeof fetch;
+  };
   try {
     const ctx = createToolContext({
       apiKey: 'rpa_test',
@@ -84,7 +84,7 @@ test('SDK requests carry a deadline: a silent host becomes a 504 tool result, no
   // A host that accepts the request and never answers: resolve only when the
   // request's signal aborts. Without a deadline this promise never settles —
   // the exact leak PR #83 fixed on the old surface.
-  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
     return new Promise((_, reject) => {
@@ -93,7 +93,7 @@ test('SDK requests carry a deadline: a silent host becomes a 504 tool result, no
         once: true,
       });
     });
-  }) as typeof fetch;
+  };
   try {
     const ctx = createToolContext({
       apiKey: 'rpa_test',
@@ -126,11 +126,11 @@ test('a WAF-style empty-body 429 surfaces as a failed call with the header wait,
   const realFetch = globalThis.fetch;
   // Empty body + Content-Length: 0 — openapi-fetch returns error: undefined
   // for this, and Retry-After is the only usable signal.
-  globalThis.fetch = (async () =>
+  globalThis.fetch = async () =>
     new Response(null, {
       status: 429,
       headers: { 'content-length': '0', 'retry-after': '1724' },
-    })) as typeof fetch;
+    });
   try {
     const server = createSpecgenServer(
       // Retries off: this pins the un-retried surface behavior; retry tuning
@@ -144,7 +144,7 @@ test('a WAF-style empty-body 429 surfaces as a failed call with the header wait,
     const res = (await client.callTool({
       name: 'list-pods',
       arguments: {},
-    })) as { isError?: boolean; content: Array<{ text: string }> };
+    })) as { isError?: boolean; content: { text: string }[] };
     assert.equal(
       res.isError,
       true,
@@ -228,7 +228,7 @@ test('the stdio handshake clientInfo lands in the outbound User-Agent', async ()
   );
   const realFetch = globalThis.fetch;
   const agents: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const h =
       input instanceof Request ? input.headers : new Headers(init?.headers);
     agents.push(h.get('user-agent') ?? '');
@@ -236,7 +236,7 @@ test('the stdio handshake clientInfo lands in the outbound User-Agent', async ()
       status: 200,
       headers: { 'content-type': 'application/json' },
     });
-  }) as typeof fetch;
+  };
   try {
     const server = createSpecgenServer(
       createToolContext({
@@ -263,19 +263,20 @@ test('SDK preserves the caller deadline through Request and tracking wrappers', 
   const originalFetch = globalThis.fetch;
   const controller = new AbortController();
   const reason = new DOMException('diagnosis deadline', 'TimeoutError');
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
     assert.ok(signal);
     return new Promise<Response>((_resolve, reject) => {
       if (signal.aborted) reject(signal.reason);
-      else
+      else {
         signal.addEventListener('abort', () => reject(signal.reason), {
           once: true,
         });
+      }
       controller.abort(reason);
     });
-  }) as typeof fetch;
+  };
   try {
     const ctx = createToolContext({
       apiKey: 'fake',
@@ -322,7 +323,7 @@ test('the SDK deadline spans all retry attempts, not one attempt each', async ()
   const BUDGET = 120;
   let attempts = 0;
   // Each attempt stalls for most of the budget, then returns a retryable 503.
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     attempts++;
     const signal =
       init?.signal ?? (input instanceof Request ? input.signal : undefined);
@@ -341,7 +342,7 @@ test('the SDK deadline spans all retry attempts, not one attempt each', async ()
       status: 503,
       headers: { 'Content-Type': 'application/json' },
     });
-  }) as typeof fetch;
+  };
   try {
     const ctx = createToolContext({
       apiKey: 'rpa_test',

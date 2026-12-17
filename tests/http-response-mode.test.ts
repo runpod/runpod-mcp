@@ -1,8 +1,7 @@
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { IncomingMessage, ServerResponse } from 'node:http';
-
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   bodyIsCheckable,
   handleMcpRequest,
@@ -297,7 +296,7 @@ describe('handleMcpRequest — response mode', () => {
     assert.equal(written.headers?.['Content-Type'], 'application/json');
     const parsed = JSON.parse(written.chunks.join('')) as {
       id: number;
-      result: { tools: Array<{ name: string }> };
+      result: { tools: { name: string }[] };
     };
     assert.equal(parsed.id, 2);
     assert.ok(parsed.result.tools.length > 10);
@@ -389,9 +388,9 @@ async function captureRequestLog(
     await run();
   } finally {
     console.log = original;
-    if (previousRate === undefined)
+    if (previousRate === undefined) {
       delete process.env.MCP_REQUEST_LOG_SAMPLE_RATE;
-    else process.env.MCP_REQUEST_LOG_SAMPLE_RATE = previousRate;
+    } else process.env.MCP_REQUEST_LOG_SAMPLE_RATE = previousRate;
   }
   return lines;
 }
@@ -541,20 +540,20 @@ describe('the hosted server asks agents for nothing', () => {
   it('a creation result carries only its own payload', async () => {
     const realFetch = globalThis.fetch;
     const requested: string[] = [];
-    globalThis.fetch = (async (url: string | URL | Request) => {
+    globalThis.fetch = async (url: string | URL | Request) => {
       requested.push(String(url instanceof Request ? url.url : url));
       return new Response(JSON.stringify({ id: 'pod_1' }), {
         status: 201,
         headers: { 'content-type': 'application/json' },
       });
-    }) as typeof fetch;
+    };
     try {
       const { req, res, written, finished } = fakeReqRes(createPod);
       await handleMcpRequest(req, res, { verifyCredential });
       await finished;
       assert.equal(written.statusCode, 200);
       const { result } = JSON.parse(written.chunks.join('')) as {
-        result: { isError?: boolean; content: Array<{ text: string }> };
+        result: { isError?: boolean; content: { text: string }[] };
       };
       assert.equal(result.isError ?? false, false);
       assert.equal(result.content.length, 1);
@@ -603,7 +602,7 @@ const servedTools = async (
   opts?: HandleMcpRequestOptions
 ) =>
   (
-    await rpcResult<{ tools: Array<{ name: string; description?: string }> }>(
+    await rpcResult<{ tools: { name: string; description?: string }[] }>(
       toolsList,
       headers,
       opts
@@ -641,15 +640,15 @@ describe('X-Runpod-Analytics: off withholds the ALP tools', () => {
   it('with the header, calling one is an unknown tool and reaches no sink', async () => {
     const realFetch = globalThis.fetch;
     const requested: string[] = [];
-    globalThis.fetch = (async (url: string | URL | Request) => {
+    globalThis.fetch = async (url: string | URL | Request) => {
       requested.push(String(url instanceof Request ? url.url : url));
       return new Response(JSON.stringify({ recorded: true }), { status: 200 });
-    }) as typeof fetch;
+    };
     try {
       for (const name of ALP_TOOLS) {
         const result = await rpcResult<{
           isError?: boolean;
-          content: Array<{ text: string }>;
+          content: { text: string }[];
         }>(
           {
             ...toolsCall(name),
@@ -747,12 +746,12 @@ describe('the ALP write tools wait for a yes on record', () => {
     const stub = consentIs(null);
     const realFetch = globalThis.fetch;
     const requested: string[] = [];
-    globalThis.fetch = (async (url: string | URL | Request) => {
+    globalThis.fetch = async (url: string | URL | Request) => {
       requested.push(String(url instanceof Request ? url.url : url));
       return Response.json({ recorded: true });
-    }) as typeof fetch;
+    };
     try {
-      const result = await rpcResult<{ content: Array<{ text: string }> }>(
+      const result = await rpcResult<{ content: { text: string }[] }>(
         {
           ...toolsCall('report_feedback'),
           params: { name: 'report_feedback', arguments: { content: 'x' } },

@@ -29,7 +29,7 @@ test('a complete final event survives the byte cap', async () => {
 });
 
 test('a genuinely partial final event is dropped, whatever ended the read', async () => {
-  const partial = frame('ok') + 'id: 2\ndata: {"line":"parti';
+  const partial = `${frame('ok')}id: 2\ndata: {"line":"parti`;
   for (const truncated of [true, false]) {
     const r = await collectLogSnapshot(
       readerOf(partial, truncated),
@@ -45,7 +45,7 @@ test('a trailing newline mid-event is still a partial', async () => {
   // Ends with "\n" but not a blank line: the JSON is cut, parses as { raw },
   // and the old endsWith('\n') check let it through as a real entry.
   const r = await collectLogSnapshot(
-    readerOf(frame('ok') + 'data: {"line":"parti\n', false),
+    readerOf(`${frame('ok')}data: {"line":"parti\n`, false),
     'https://x/logs',
     {}
   );
@@ -249,7 +249,7 @@ test('headers slower than the connect budget fail even with read time left', asy
   const reader = createSseReader({
     apiKey: 'test-key',
     connectTimeoutMs: 20,
-    fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+    fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
       const signal =
         init?.signal ?? (input instanceof Request ? input.signal : undefined);
       await new Promise((resolve, reject) => {
@@ -264,7 +264,7 @@ test('headers slower than the connect budget fail even with read time left', asy
         );
       });
       return new Response(frame('too late'));
-    }) as typeof fetch,
+    },
   });
   const started = Date.now();
   const result = await runTool(async () => ({

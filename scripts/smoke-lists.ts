@@ -146,7 +146,7 @@ async function walk(
     const result = (await client.callTool({
       name: spec.tool,
       arguments: { ...args, limit, ...(cursor ? { cursor } : {}) },
-    })) as { isError?: boolean; content: Array<{ text?: string }> };
+    })) as { isError?: boolean; content: { text?: string }[] };
     const text = result.content[0]?.text ?? '';
     if (result.isError) {
       let status: number | undefined;
@@ -155,12 +155,13 @@ async function walk(
       } catch {
         // not JSON: no status
       }
-      if (out.pages === 0)
+      if (out.pages === 0) {
         out.error = { status, text: text.replace(/\s+/g, ' ').slice(0, 160) };
-      else
+      } else {
         out.problems.push(
           `page ${out.pages + 1} failed: ${text.slice(0, 160)}`
         );
+      }
       return out;
     }
     out.pages++;
@@ -183,22 +184,27 @@ async function walk(
       );
       return out;
     }
-    if (bytes > PAGE_BUDGET_BYTES && rows.length > 1)
+    if (bytes > PAGE_BUDGET_BYTES && rows.length > 1) {
       out.problems.push(
         `${at}: ${bytes} B, over the ${PAGE_BUDGET_BYTES} B budget`
       );
-    if (page.returned !== rows.length)
+    }
+    if (page.returned !== rows.length) {
       out.problems.push(
         `${at}: returned ${page.returned} but ${rows.length} rows`
       );
-    if (rows.length > limit)
+    }
+    if (rows.length > limit) {
       out.problems.push(`${at}: ${rows.length} rows over limit ${limit}`);
-    if (page.hasNextPage !== (page.nextCursor !== null))
+    }
+    if (page.hasNextPage !== (page.nextCursor !== null)) {
       out.problems.push(
         `${at}: hasNextPage ${page.hasNextPage} with nextCursor ${page.nextCursor}`
       );
-    if (page.hasNextPage && rows.length === 0)
+    }
+    if (page.hasNextPage && rows.length === 0) {
       out.problems.push(`${at}: empty page that says more exist`);
+    }
     if (page.total !== undefined) {
       total = page.total;
     }
@@ -212,14 +218,16 @@ async function walk(
   // page's total is the count to match.
   if (!out.changed) {
     const repeated = out.keys.length - new Set(out.keys).size;
-    if (repeated)
+    if (repeated) {
       out.problems.push(
         `${repeated} row(s) returned twice with no listChanged`
       );
-    if (total !== undefined && !out.partial && total !== out.keys.length)
+    }
+    if (total !== undefined && !out.partial && total !== out.keys.length) {
       out.problems.push(
         `total ${total} but the walk returned ${out.keys.length}`
       );
+    }
   }
   return out;
 }
@@ -268,33 +276,34 @@ async function checkList(
     !small.partial &&
     !large.partial
   ) {
-    if (JSON.stringify(small.keys) !== JSON.stringify(large.keys))
+    if (JSON.stringify(small.keys) !== JSON.stringify(large.keys)) {
       problems.push(
         `limit 7 returned ${small.keys.length} rows, limit 100 returned ${large.keys.length}, not the same rows in the same order`
       );
+    }
   }
-  if (expectChange && large.keys.length > 7 && !small.changed)
+  if (expectChange && large.keys.length > 7 && !small.changed) {
     problems.push(
       'the list changed between pages but no page said listChanged'
     );
+  }
   // A cursor belongs to its tool: list-guides (local data) must refuse it.
   const cursor = small.cursor ?? large.cursor;
   if (cursor && spec.tool !== 'list-guides') {
     const other = (await client.callTool({
       name: 'list-guides',
       arguments: { cursor },
-    })) as { isError?: boolean; content: Array<{ text?: string }> };
-    if (!other.isError || !other.content[0]?.text?.includes('invalid_cursor'))
+    })) as { isError?: boolean; content: { text?: string }[] };
+    if (!other.isError || !other.content[0]?.text?.includes('invalid_cursor')) {
       problems.push("another tool accepted this tool's cursor");
+    }
   }
   const rows = Math.max(small.keys.length, large.keys.length);
   const detail = problems.length
     ? problems.join('; ')
-    : `${rows} rows; pages at limit 7/100: ${small.pages}/${large.pages}` +
-      (small.partial || large.partial
-        ? ` (stopped at ${MAX_PAGES} pages)`
-        : '') +
-      (small.changed || large.changed ? ', listChanged seen' : '');
+    : `${rows} rows; pages at limit 7/100: ${small.pages}/${large.pages}${
+        small.partial || large.partial ? ` (stopped at ${MAX_PAGES} pages)` : ''
+      }${small.changed || large.changed ? ', listChanged seen' : ''}`;
   return {
     status: problems.length ? 'FAIL' : 'PASS',
     tool: spec.tool,
@@ -437,8 +446,9 @@ function startFakeApi() {
     const rowsFor = (tool: string, make: (i: number) => Row): Row[] => {
       let rows = state.get(tool);
       if (!rows) rows = Array.from({ length: shape.count }, (_, i) => make(i));
-      else if (shape.churn === 'insert')
+      else if (shape.churn === 'insert') {
         rows = [make(10_000 + added++), make(10_000 + added++), ...rows];
+      }
       state.set(tool, rows);
       return rows;
     };
@@ -449,8 +459,9 @@ function startFakeApi() {
         const entry = Object.entries(GRAPHQL_LISTS).find(([, list]) =>
           query.includes(list.field)
         );
-        if (!entry)
+        if (!entry) {
           return send(200, { errors: [{ message: 'unknown query' }] });
+        }
         const [tool, list] = entry;
         const text = (i: number) =>
           String(shape.extra?.(i).notes ?? `About ${i}.`);
@@ -460,16 +471,18 @@ function startFakeApi() {
       });
       return;
     }
-    if (!route)
+    if (!route) {
       return send(404, {
         status: 404,
         title: 'Not Found',
         detail: url.pathname,
       });
+    }
     const { spec } = route;
     const rows = rowsFor(spec.tool, (i) => fakeRow(spec, shape, i));
-    if (spec.paged === 'memory')
+    if (spec.paged === 'memory') {
       return send(200, { [spec.rows]: rows, metadata: { fake: true } });
+    }
     // The API's cursor names the last row returned (as the live audit log's
     // does), so rows added in front do not shift the next page.
     const limit = Number(url.searchParams.get('limit') ?? 1000);
@@ -477,8 +490,9 @@ function startFakeApi() {
     const found = after ? rows.findIndex((row) => row.id === after) : -1;
     // Like the real API: a cursor it did not issue, or a limit over its
     // maximum (our pages never ask for more than 100), is refused.
-    if ((after && found === -1) || limit > 100)
+    if ((after && found === -1) || limit > 100) {
       return send(400, { status: 400, detail: 'bad cursor or limit' });
+    }
     const start = found + 1;
     const page = rows.slice(start, start + limit);
     const more = start + page.length < rows.length;
@@ -535,11 +549,12 @@ async function seedTestData(client: Client) {
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = (await client.callTool({ name, arguments: args })) as {
       isError?: boolean;
-      content: Array<{ text?: string }>;
+      content: { text?: string }[];
     };
     const text = result.content[0]?.text ?? '';
-    if (result.isError)
+    if (result.isError) {
       throw new Error(`${name} failed: ${text.slice(0, 200)}`);
+    }
     return JSON.parse(text) as Row;
   };
   const cleanup = async (): Promise<string[]> => {
@@ -549,18 +564,20 @@ async function seedTestData(client: Client) {
         leftovers.push(`${run}: ${error.message}`)
       );
     // A cost center with a resource attached cannot be deleted (409).
-    if (ids['list-cost-centers'] && ids['list-endpoints'])
+    if (ids['list-cost-centers'] && ids['list-endpoints']) {
       await attempt('detach-cost-center-resource', {
         id: ids['list-cost-centers'],
         resourceType: 'SERVERLESS_ENDPOINT',
         resourceId: ids['list-endpoints'],
       });
+    }
     for (const [tool, remove] of [
       ['list-cost-centers', 'delete-cost-center'],
       ['list-tags', 'delete-tag'],
       ['list-endpoints', 'delete-endpoint'],
-    ] as const)
+    ] as const) {
       if (ids[tool]) await attempt(remove, { id: ids[tool] });
+    }
     return leftovers;
   };
   try {
@@ -630,17 +647,19 @@ async function main() {
   };
   // Generated lists join LISTS by themselves; a hand-written one must be
   // added above, or it is never walked.
-  for (const tool of curatedTools)
+  for (const tool of curatedTools) {
     if (
       (tool.name.startsWith('list-') || tool.name === 'get-capacity') &&
       !LISTS.some((spec) => spec.tool === tool.name)
-    )
+    ) {
       report({
         status: 'FAIL',
         tool: tool.name,
         account: '-',
         detail: 'a hand-written list missing from LISTS in this script',
       });
+    }
+  }
 
   if (fake) {
     const api = startFakeApi();
@@ -676,18 +695,20 @@ async function main() {
         await client.close();
       }
       const client = await connect('fake-key');
-      for (const spec of selected.filter((s) => !s.path && !s.graphql))
+      for (const spec of selected.filter((s) => !s.path && !s.graphql)) {
         report(await checkList(client, spec, 'local data', {}, false));
+      }
       await client.close();
     } finally {
       api.close();
     }
   } else {
     const key = process.env.RUNPOD_API_KEY;
-    if (!key)
+    if (!key) {
       throw new Error(
         'Live mode needs RUNPOD_API_KEY in the environment: RUNPOD_API_KEY=… pnpm smoke:lists --live'
       );
+    }
     const client = await connect(key);
     const created = await seedTestData(client);
     try {
@@ -704,14 +725,14 @@ async function main() {
         }
         const parent = parentOf(spec);
         const id = parent && created.ids[parent.tool];
-        if (parent && !id)
+        if (parent && !id) {
           report({
             status: 'FAIL',
             tool: spec.tool,
             account: 'live',
             detail: `no test ${parent.tool} row was created for it`,
           });
-        else
+        } else {
           report(
             await checkList(
               client,
@@ -724,15 +745,17 @@ async function main() {
               spec.ranked === true
             )
           );
+        }
       }
     } finally {
-      for (const leftover of await created.cleanup())
+      for (const leftover of await created.cleanup()) {
         report({
           status: 'FAIL',
           tool: 'cleanup',
           account: 'live',
           detail: leftover,
         });
+      }
     }
     await client.close();
   }
@@ -740,8 +763,9 @@ async function main() {
   const count = (status: Outcome['status']) =>
     outcomes.filter((o) => o.status === status).length;
   console.log(
-    `\n${count('PASS')} passed, ${count('FAIL')} failed, ${count('SKIP')} skipped` +
-      (count('FAKE') ? `, ${count('FAKE')} covered by the fake API only` : '')
+    `\n${count('PASS')} passed, ${count('FAIL')} failed, ${count('SKIP')} skipped${
+      count('FAKE') ? `, ${count('FAKE')} covered by the fake API only` : ''
+    }`
   );
   // A skip means a list went untested: it fails the run like a failure.
   if (count('FAIL') || count('SKIP')) process.exit(1);

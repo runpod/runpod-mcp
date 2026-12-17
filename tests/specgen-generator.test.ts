@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { schemaViolations } from '#src/specgen/validate';
 import {
   generateTools,
   type SpecDocument,
 } from '../specgen/generator/tools.js';
-import { schemaViolations } from '#src/specgen/validate';
 
 function bodySpec(schema: unknown): SpecDocument {
   return {
@@ -318,14 +318,13 @@ const compactionSpec: SpecDocument = {
             properties: {
               gpuId: {
                 type: 'string',
-                description:
-                  'GPU **type** id — the `id` field of `GET /v2/catalog/gpus`.\n\nRejected with 400 if unknown (unknown ID → 404). Responses echo it back verbatim. Omit to accept any GPU. ' +
-                  'Trailing detail '.repeat(20).trim() +
-                  '.',
+                description: `GPU **type** id — the \`id\` field of \`GET /v2/catalog/gpus\`.\n\nRejected with 400 if unknown (unknown ID → 404). Responses echo it back verbatim. Omit to accept any GPU. ${'Trailing detail '
+                  .repeat(20)
+                  .trim()}.`,
               },
               note: {
                 type: 'string',
-                description: 'Long'.repeat(80) + '. Short.',
+                description: `${'Long'.repeat(80)}. Short.`,
               },
               mounts: { $ref: '#/components/schemas/Mounts' },
             },
@@ -337,7 +336,7 @@ const compactionSpec: SpecDocument = {
 };
 
 function body(tool: { inputSchema: Record<string, unknown> }): Schema {
-  return tool.inputSchema as Schema;
+  return tool.inputSchema;
 }
 
 test('argument descriptions keep leading sentences and constraints, name tools instead of REST paths, drop output prose and status codes', () => {
@@ -348,7 +347,7 @@ test('argument descriptions keep leading sentences and constraints, name tools i
     'GPU type id — the `id` field of `list-gpu-types`. Rejected if unknown (unknown ID). Omit to accept any GPU.'
   );
   // A first sentence past the cap survives whole; nothing is cut mid-sentence.
-  assert.equal(request.note.description, 'Long'.repeat(80) + '.');
+  assert.equal(request.note.description, `${'Long'.repeat(80)}.`);
   assert.equal(
     body(create).$defs!.Mounts.description,
     'Storage mounts attached to a pod. PATCH semantics: Omitting `mounts` leaves it unchanged. Clearing is rejected.'
@@ -440,8 +439,9 @@ test('a description override on a composed schema lands once, not on each member
   ] as const) {
     const schema = defs[name] as Record<string, unknown>;
     assert.equal(schema.description, overrides[name]);
-    for (const member of schema[members] as Schema[])
+    for (const member of schema[members] as Schema[]) {
       assert.equal(member.description, undefined, `${name}.${members}`);
+    }
   }
 });
 
@@ -476,8 +476,9 @@ test('a conditional beside unevaluatedProperties moves into allOf and keeps its 
   const body = (
     tool.inputSchema.properties as Record<string, Record<string, unknown>>
   ).body;
-  for (const key of ['if', 'then', 'else'])
+  for (const key of ['if', 'then', 'else']) {
     assert.equal(key in body, false, `${key} must leave the closed schema`);
+  }
   // No allOf before, so the conditional is its only member.
   assert.deepEqual(body.allOf, [conditional]);
   assert.equal(body.unevaluatedProperties, false);
@@ -539,7 +540,7 @@ function listSpec(
         },
       },
     },
-  } as SpecDocument;
+  };
 }
 
 test('a list operation is paged through the shared list contract', () => {

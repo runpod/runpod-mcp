@@ -1,4 +1,4 @@
-import { execFileSync } from 'child_process';
+import { execFileSync } from 'node:child_process';
 import * as p from '@clack/prompts';
 import {
   CLIENTS,
@@ -252,8 +252,9 @@ async function runNonInteractive(
       );
       return 1;
     }
-    if (valid === null)
+    if (valid === null) {
       console.error('Could not verify RUNPOD_API_KEY (offline?). Continuing.');
+    }
     mode = { kind: 'local', apiKey };
   }
 
@@ -293,7 +294,7 @@ async function listClients(): Promise<void> {
 export async function runWizard(
   subcommand: string,
   argv: readonly string[] = process.argv.slice(3),
-  isInteractive: boolean = Boolean(process.stdin.isTTY && process.stdout.isTTY)
+  isInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY)
 ): Promise<number> {
   const ids = CLIENTS.map((c) => c.id);
   const args = parseWizardArgs(argv, ids);

@@ -68,7 +68,7 @@ test(
       stderr += String(chunk);
     });
     const send = (message: unknown) =>
-      child.stdin.write(JSON.stringify(message) + '\n');
+      child.stdin.write(`${JSON.stringify(message)}\n`);
     send({
       jsonrpc: '2.0',
       id: 1,

@@ -4,9 +4,9 @@
 // document for it, so the tools that use it are curated (src/specgen/tools/jobs.ts).
 
 import { serverlessBase } from '../../_shared/hosts.js';
+import { withRateLimitHint } from '../../_shared/rate-limit.js';
 import { boundedFetch } from './bounded-fetch.js';
 import { HttpError, missingKeyError } from './http-error.js';
-import { withRateLimitHint } from '../../_shared/rate-limit.js';
 
 export const DEFAULT_SERVERLESS_BASE_URL = 'https://api.runpod.ai/v2';
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -38,12 +38,16 @@ export function createRuntimeClient(
 
   return async (endpointId, path, opts = {}) => {
     if (!apiKey) throw missingKeyError();
-    if (typeof endpointId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(endpointId))
+    if (
+      typeof endpointId !== 'string' ||
+      !/^[A-Za-z0-9_-]+$/.test(endpointId)
+    ) {
       throw new HttpError(
         'endpointId must contain only letters, digits, underscores or hyphens.',
         400,
         {}
       );
+    }
     const response = await boundedFetch(
       fetchImpl,
       opts.timeoutMs ?? DEFAULT_TIMEOUT_MS

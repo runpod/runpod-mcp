@@ -102,8 +102,9 @@ function removeAt(data: unknown, pointer: string): boolean {
   const segments = pointerSegments(pointer);
   const last = segments.pop();
   const parent = valueAt(data, segments.length ? `/${segments.join('/')}` : '');
-  if (last === undefined || parent === null || typeof parent !== 'object')
+  if (last === undefined || parent === null || typeof parent !== 'object') {
     return false;
+  }
   if (Array.isArray(parent)) return false;
   delete (parent as Record<string, unknown>)[last];
   return true;
@@ -173,8 +174,9 @@ export function schemaViolations(
     const errors = validate.errors ?? [];
     let removed = false;
     if (pass < MAX_NULL_PASSES) {
-      for (const error of errors.filter((e) => isNullTypeError(e, data)))
+      for (const error of errors.filter((e) => isNullTypeError(e, data))) {
         removed = removeAt(data, error.instancePath) || removed;
+      }
     }
     if (!removed) {
       return errors

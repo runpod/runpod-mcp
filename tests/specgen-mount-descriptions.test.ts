@@ -18,16 +18,17 @@ type Schema = Record<string, unknown> & {
 function schemaOf(name: string): Schema {
   const tool = generatedTools.find((tool) => tool.name === name);
   assert.ok(tool, `${name} is generated`);
-  return tool.inputSchema as Schema;
+  return tool.inputSchema;
 }
 
 function descriptions(node: unknown, found: string[] = []): string[] {
   if (Array.isArray(node)) node.forEach((child) => descriptions(child, found));
-  else if (node && typeof node === 'object')
+  else if (node && typeof node === 'object') {
     for (const [key, value] of Object.entries(node)) {
       if (key === 'description' && typeof value === 'string') found.push(value);
       else descriptions(value, found);
     }
+  }
   return found;
 }
 
@@ -36,8 +37,9 @@ test('create-pod mounts describe the schema they sit on, including how to change
   const kinds = mounts.allOf![1].properties!;
   const text = mounts.description!;
   assert.match(text, new RegExp(`up to ${kinds.network.maxItems} entries`));
-  for (const kind of Object.keys(kinds))
+  for (const kind of Object.keys(kinds)) {
     assert.match(text, new RegExp(`\`${kind}\``), `names ${kind}`);
+  }
   assert.match(text, /`update-pod`'s `mounts`/);
   assert.doesNotMatch(text, /one entry each and can be combined/);
   assert.doesNotMatch(text, /cannot change|cannot be cleared/);
@@ -51,9 +53,13 @@ test('storage create tools name only schemas they carry', () => {
     const schema = schemaOf(name);
     const tool = generatedTools.find((tool) => tool.name === name)!;
     const defs = new Set(Object.keys(schema.$defs ?? {}));
-    for (const text of [tool.description, ...descriptions(schema)])
-      for (const [, ref] of text.matchAll(/`([A-Z][a-z]+(?:[A-Z][a-z0-9]*)+)`/g))
+    for (const text of [tool.description, ...descriptions(schema)]) {
+      for (const [, ref] of text.matchAll(
+        /`([A-Z][a-z]+(?:[A-Z][a-z0-9]*)+)`/g
+      )) {
         if (!defs.has(ref)) dangling.push(`${name}: ${ref}`);
+      }
+    }
   }
   assert.deepEqual(dangling, []);
 });

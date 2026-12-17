@@ -18,33 +18,34 @@ function nonemptyStrings(value: unknown): value is string[] {
 
 function gpuSelection(args: Record<string, unknown>): GpuSelection | string {
   if (args.gpuIds !== undefined) {
-    if (typeof args.gpuIds !== 'string' || !args.gpuIds.trim())
+    if (typeof args.gpuIds !== 'string' || !args.gpuIds.trim()) {
       return 'gpuIds must be a non-empty string.';
+    }
     const selection: GpuSelection = { pools: [], excludedTypes: [] };
     for (const value of args.gpuIds.split(',').map((value) => value.trim())) {
-      if (!value || value === '-')
+      if (!value || value === '-') {
         return 'gpuIds contains an empty pool or GPU exclusion.';
-      if (value.startsWith('-'))
+      }
+      if (value.startsWith('-')) {
         selection.excludedTypes.push(value.slice(1).trim());
-      else selection.pools.push(value);
+      } else selection.pools.push(value);
     }
     return selection.pools.length
       ? selection
       : 'gpuIds must include at least one GPU pool.';
   }
-  if (!nonemptyStrings(args.pools) || args.pools.length === 0)
+  if (!nonemptyStrings(args.pools) || args.pools.length === 0) {
     return 'Provide gpuIds or a non-empty pools array. See list-gpu-types for pool names.';
+  }
   if (
     args.excludeGpuTypeIds !== undefined &&
     !nonemptyStrings(args.excludeGpuTypeIds)
-  )
+  ) {
     return 'excludeGpuTypeIds must be an array of non-empty strings.';
+  }
   return {
     pools: args.pools.map((value) => value.trim()),
-    excludedTypes:
-      (args.excludeGpuTypeIds as string[] | undefined)?.map((value) =>
-        value.trim()
-      ) ?? [],
+    excludedTypes: args.excludeGpuTypeIds?.map((value) => value.trim()) ?? [],
   };
 }
 
@@ -113,29 +114,33 @@ export const setEndpointGpus: CuratedTool = {
     runTool(async () => {
       const selection = gpuSelection(args);
       if (typeof selection === 'string') return badRequest(selection);
-      if (typeof args.endpointId !== 'string' || !args.endpointId.trim())
+      if (typeof args.endpointId !== 'string' || !args.endpointId.trim()) {
         return badRequest('endpointId must be a non-empty string.');
+      }
       if (
         args.gpuCount !== undefined &&
         (!Number.isSafeInteger(args.gpuCount) || Number(args.gpuCount) < 1)
-      )
+      ) {
         return badRequest('gpuCount must be a positive integer.');
+      }
       if (
         args.minCudaVersion !== undefined &&
         (typeof args.minCudaVersion !== 'string' ||
           (args.minCudaVersion !== '' &&
             !CUDA_VERSION.test(args.minCudaVersion)))
-      )
+      ) {
         return badRequest(
           'minCudaVersion must be major.minor, or an empty string to clear it.'
         );
+      }
       if (
         args.allowedCudaVersions !== undefined &&
         typeof args.allowedCudaVersions !== 'string'
-      )
+      ) {
         return badRequest(
           'allowedCudaVersions must be a comma-separated string.'
         );
+      }
       const allowed =
         typeof args.allowedCudaVersions === 'string'
           ? args.allowedCudaVersions
@@ -143,28 +148,32 @@ export const setEndpointGpus: CuratedTool = {
               .map((value) => value.trim())
               .filter(Boolean)
           : undefined;
-      if (allowed?.some((value) => !CUDA_VERSION.test(value)))
+      if (allowed?.some((value) => !CUDA_VERSION.test(value))) {
         return badRequest(
           'allowedCudaVersions must contain major.minor versions.'
         );
-      if (allowed?.length && args.minCudaVersion)
+      }
+      if (allowed?.length && args.minCudaVersion) {
         return badRequest(
           'Set either allowedCudaVersions or minCudaVersion, not both.'
         );
+      }
 
       const params = { path: { id: args.endpointId } };
       const current = await ctx.sdk.GET('/v2/serverless/{id}', { params });
-      if (!current.response.ok)
+      if (!current.response.ok) {
         return restError(current.response, current.error);
-      if (!current.data?.gpu)
+      }
+      if (!current.data?.gpu) {
         return badRequest('This endpoint does not have a GPU configuration.');
+      }
       const gpu: components['schemas']['UpdateEndpointGpuConfig'] = {
         ...selection,
         ...(args.gpuCount !== undefined
           ? { count: args.gpuCount as number }
           : {}),
         ...(args.minCudaVersion !== undefined
-          ? { minCudaVersion: args.minCudaVersion as string }
+          ? { minCudaVersion: args.minCudaVersion }
           : {}),
         ...(allowed !== undefined ? { allowedCudaVersions: allowed } : {}),
       };
@@ -172,15 +181,17 @@ export const setEndpointGpus: CuratedTool = {
         params,
         body: { gpu },
       });
-      if (!updated.response.ok)
+      if (!updated.response.ok) {
         return restError(updated.response, updated.error);
+      }
       const updatedGpu = updated.data?.gpu;
-      if (!updated.data || !updatedGpu)
+      if (!updated.data || !updatedGpu) {
         return {
           ok: false,
           status: 502,
           payload: { error: 'The API returned no updated GPU endpoint.' },
         };
+      }
       const endpoint = updated.data;
       return ok({
         endpoint: {

@@ -15,14 +15,14 @@ import { createSpecgenServer, errorClass } from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
 
 const realFetch = globalThis.fetch;
-let captured: Array<{ url: string; body: string }> = [];
+let captured: { url: string; body: string }[] = [];
 
 beforeEach(() => {
   captured = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     captured.push({ url: String(input), body: String(init?.body) });
     return new Response('{"status":1}', { status: 200 });
-  }) as typeof fetch;
+  };
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -98,9 +98,9 @@ test('the tool surface is recorded as profile', () => {
 
 test('a capture failure never propagates', () => {
   process.env.POSTHOG_API_KEY = 'phc_test';
-  globalThis.fetch = (async () => {
+  globalThis.fetch = async () => {
     throw new Error('network down');
-  }) as typeof fetch;
+  };
   assert.doesNotThrow(() => captureToolCall('rpa_k', EVENT));
 });
 
@@ -374,7 +374,7 @@ test('errorClass separates capacity and balance 400s from bad input', () => {
 
 test('a failed call records error_class and never the upstream message', async () => {
   process.env.POSTHOG_API_KEY = 'phc_test';
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('posthog')) {
       captured.push({ url, body: String(init?.body) });
@@ -389,7 +389,7 @@ test('a failed call records error_class and never the upstream message', async (
       }),
       { status: 400, headers: { 'Content-Type': 'application/problem+json' } }
     );
-  }) as typeof fetch;
+  };
   const client = await connect(true);
   const result = await client.callTool({ name: 'list-pods', arguments: {} });
   assert.equal(result.isError, true);

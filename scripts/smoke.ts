@@ -71,9 +71,8 @@ function parseToolText(result: unknown): unknown {
     return null;
   }
 
-  const content = (
-    result as { content?: Array<{ type?: string; text?: string }> }
-  ).content;
+  const content = (result as { content?: { type?: string; text?: string }[] })
+    .content;
   const text = content?.find((item) => item.type === 'text')?.text;
   if (!text) {
     return null;

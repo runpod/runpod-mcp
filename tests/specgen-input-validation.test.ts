@@ -52,7 +52,7 @@ test('malformed waits fail before either job tool calls an API', async () => {
 test('valid and omitted waits retain defaults and respect the transport ceiling', async () => {
   for (const tool of [getJobStatus, runsyncEndpoint]) {
     for (const wait of [undefined, 1000, 1500.5, STATUS_WAIT_MAX_MS * 2]) {
-      const calls: Array<{ path: string; timeoutMs?: number }> = [];
+      const calls: { path: string; timeoutMs?: number }[] = [];
       const ctx = {
         runtime: async (
           _id: string,
@@ -216,7 +216,7 @@ async function connectServer(alp?: { ingestUrl: string }) {
 }
 
 function payload(result: Awaited<ReturnType<Client['callTool']>>) {
-  const text = (result.content as Array<{ text: string }>)
+  const text = (result.content as { text: string }[])
     .map((c) => c.text)
     .join('');
   return { isError: result.isError === true, body: JSON.parse(text) };

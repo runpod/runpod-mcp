@@ -13,9 +13,9 @@
 // A unique run prefix keeps test resources identifiable and collision-free; a
 // pre-sweep at start removes orphans from a prior crashed run.
 
+import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { randomUUID } from 'node:crypto';
 
 const ENV_PASSTHROUGH = [
   'RUNPOD_API_BASE_URL',
@@ -57,7 +57,7 @@ async function connect(): Promise<Client> {
 }
 
 function parse(result: unknown): unknown {
-  const r = result as { content?: Array<{ type: string; text?: string }> };
+  const r = result as { content?: { type: string; text?: string }[] };
   const text = r?.content?.find((c) => c.type === 'text')?.text;
   if (text == null) return null;
   try {
@@ -92,8 +92,8 @@ async function call(
 async function listAll(
   client: Client,
   tool: string
-): Promise<Array<Record<string, unknown>>> {
-  const all: Array<Record<string, unknown>> = [];
+): Promise<Record<string, unknown>[]> {
+  const all: Record<string, unknown>[] = [];
   let cursor: string | undefined;
   for (;;) {
     const args: Record<string, unknown> = { limit: 100 };
@@ -103,7 +103,7 @@ async function listAll(
       throw new Error(`${tool} returned no parseable list payload`);
     }
     if (Array.isArray(payload)) {
-      all.push(...(payload as Array<Record<string, unknown>>));
+      all.push(...(payload as Record<string, unknown>[]));
       break; // bare array (uncapped) — nothing more to page
     }
     const env = payload as {
@@ -117,7 +117,7 @@ async function listAll(
     if (!Array.isArray(list)) {
       throw new Error(`${tool} payload contained no list`);
     }
-    all.push(...(list as Array<Record<string, unknown>>));
+    all.push(...(list as Record<string, unknown>[]));
     if (env.pagination?.hasNextPage && env.pagination.nextCursor) {
       cursor = env.pagination.nextCursor;
       continue;
@@ -173,8 +173,9 @@ async function runSmoke(): Promise<void> {
       },
     });
     const regId = idOf(reg);
-    if (!regId)
+    if (!regId) {
       throw new Error(`registry create returned no id: ${JSON.stringify(reg)}`);
+    }
     createdRegistry.push(regId);
     console.error(`  ✓ created registry ${regId}`);
 
@@ -187,14 +188,16 @@ async function runSmoke(): Promise<void> {
       },
     });
     const tplId = idOf(tpl);
-    if (!tplId)
+    if (!tplId) {
       throw new Error(`template create returned no id: ${JSON.stringify(tpl)}`);
+    }
     createdTemplate.push(tplId);
     console.error(`  ✓ created template ${tplId}`);
 
     const got = await call(client, 'get-template', { id: tplId });
-    if (idOf(got) !== tplId)
+    if (idOf(got) !== tplId) {
       throw new Error('get-template did not round-trip the id');
+    }
     console.error('  ✓ get-template round-trip ok');
   } finally {
     // Teardown — best-effort, never let one failure strand the rest.
@@ -215,14 +218,13 @@ async function runSmoke(): Promise<void> {
 
     // Fail-closed post-verify: listAll pages the full list and THROWS if any
     // page errors (an unverifiable list is a failure, not a silent "clean").
-    let leaked: Array<Record<string, unknown>> = [];
+    let leaked: Record<string, unknown>[] = [];
     let verifyError: unknown;
     try {
       const regItems = await listAll(client, 'list-registries');
       const tplItems = await listAll(client, 'list-templates');
       leaked = [...regItems, ...tplItems].filter(
-        (x) =>
-          typeof x.name === 'string' && (x.name as string).startsWith(PREFIX)
+        (x) => typeof x.name === 'string' && x.name.startsWith(PREFIX)
       );
     } catch (e) {
       verifyError = e;
