@@ -20,6 +20,10 @@ test('titleFromName uses sentence case and keeps proper nouns', () => {
     'List Serverless billing'
   );
   assert.equal(titleFromName('save_to_journal'), 'Save to journal');
+  assert.equal(
+    titleFromName('create-global-volume-upload-urls'),
+    'Create global volume upload URLs'
+  );
 });
 
 test('every served tool reaches the client with a distinct title', async () => {

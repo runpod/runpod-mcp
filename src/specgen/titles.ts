@@ -15,6 +15,7 @@ const WORDS: Record<string, string> = {
   runpod: 'Runpod',
   serverless: 'Serverless',
   ssh: 'SSH',
+  urls: 'URLs',
 };
 
 /** `list-gpu-types` -> `List GPU types`; `save_to_journal` -> `Save to journal`. */
