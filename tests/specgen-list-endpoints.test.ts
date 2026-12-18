@@ -58,7 +58,7 @@ test('drops env and requestUrls, keeps identifying fields', async () => {
   const result = await listEndpoints.handler(fakeCtx(2), {});
   assert.equal(result.ok, true);
   const { endpoints } = result.payload as {
-    endpoints: Array<Record<string, unknown>>;
+    endpoints: Record<string, unknown>[];
   };
   assert.equal(endpoints.length, 2);
   assert.equal(endpoints[0].id, 'ep_0');

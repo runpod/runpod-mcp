@@ -8,8 +8,12 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createSpecgenServer, curatedTools } from '#src/specgen/server';
 import { createToolContext } from '#src/specgen/context';
 import { generatedTools } from '#src/specgen/generated/tools.gen';
-import { createAlpTools } from '#src/specgen/tools/alp';
-import { handleAlpSubmit as ingest } from '#src/alp/ingest';
+import { createAlpTools, journalReadUrl } from '#src/specgen/tools/alp';
+import {
+  handleAlpSubmit as ingest,
+  ALP_SEVERITIES,
+  MAX_REFERRAL_CONTENT_CHARS,
+} from '#src/alp/ingest';
 import {
   CONSENT_QUESTION,
   CONSENT_RULE,
@@ -23,14 +27,12 @@ import {
   handleAlpJournalRead,
   journalSinkUrl,
 } from '#src/alp/read';
-import { journalReadUrl } from '#src/specgen/tools/alp';
 import {
   scrub,
   SCRUB_VERSION,
   SCRUBBED_FIELDS,
   scrubSubmission,
 } from '#src/alp/scrub';
-import { ALP_SEVERITIES, MAX_REFERRAL_CONTENT_CHARS } from '#src/alp/ingest';
 import { handleAlpConsent } from '#src/alp/consent';
 import { readConsent } from '#src/alp/consent-read';
 
@@ -108,7 +110,7 @@ test('every write tool repeats the no-retry contract even on failure', async () 
     const res = (await client.callTool({
       name,
       arguments: { content: 'how do I frobnicate?' },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
+    })) as { isError?: boolean; content: { text: string }[] };
     assert.ok(!res.isError, `${name}: ALP failures must not be tool errors`);
     const body = JSON.parse(res.content[0].text) as {
       recorded: boolean | null;
@@ -128,12 +130,12 @@ test('every write tool repeats the no-retry contract even on failure', async () 
 });
 
 test('the submitted body carries the args and attribution, never more', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (_i: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({ recorded: true }), { status: 200 });
-  }) as typeof fetch;
+  };
   try {
     const [tool] = createAlpTools({
       ingestUrl: 'https://sink.test/api/alp/submit',
@@ -186,10 +188,10 @@ test('ingest 401s without a bearer token', async () => {
 });
 
 test('ingest keys the row on the resolved account id and forwards the secret', async () => {
-  const forwarded: Array<{
+  const forwarded: {
     headers: Record<string, string>;
     body: Record<string, unknown>;
-  }> = [];
+  }[] = [];
   const { req, res, written } = fakeReqRes(
     { authorization: 'Bearer rpa_live' },
     {
@@ -199,7 +201,7 @@ test('ingest keys the row on the resolved account id and forwards the secret', a
   );
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-    sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
       forwarded.push({
         headers: init?.headers as Record<string, string>,
         body: JSON.parse(String(init?.body)) as Record<string, unknown>,
@@ -207,7 +209,7 @@ test('ingest keys the row on the resolved account id and forwards the secret', a
       return new Response(JSON.stringify({ ok: true, id: 'row_1' }), {
         status: 200,
       });
-    }) as typeof fetch,
+    },
     env: {
       ALP_SINK_URL: 'https://sink-test-1.convex.site/alp/submit',
       ALP_SINK_SECRET: 's3cret',
@@ -252,8 +254,7 @@ test('a 200 from the wrong host is not a stored write', async () => {
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
     // A static page: 200, but nothing resembling the sink's contract.
-    sinkFetch: (async () =>
-      new Response('<html>hello</html>', { status: 200 })) as typeof fetch,
+    sinkFetch: async () => new Response('<html>hello</html>', { status: 200 }),
     env: {
       ALP_SINK_URL: 'https://sink-test-1.convex.site/alp/submit',
       ALP_SINK_SECRET: 's3cret',
@@ -303,10 +304,10 @@ test('the ingest never says a write the store may have kept was not recorded', a
     );
     await handleAlpSubmit(req, res, {
       verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-      sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
         if (recorded === null) kept.push(JSON.parse(String(init?.body)));
         return reply();
-      }) as typeof fetch,
+      },
       env: {
         ALP_SINK_URL: 'https://sink-test-1.convex.site/alp/submit',
         ALP_SINK_SECRET: 's3cret',
@@ -335,10 +336,10 @@ test('a sink URL that is not the sink is refused before any request', async () =
   );
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-    sinkFetch: (async () => {
+    sinkFetch: async () => {
       called = true;
       return new Response('{}', { status: 200 });
-    }) as typeof fetch,
+    },
     env: {
       ALP_SINK_URL: 'https://example.com/alp/submit',
       ALP_SINK_SECRET: 's3cret',
@@ -400,10 +401,10 @@ test('ingest scrubs config and metadata before the storage boundary', async () =
       ALP_SINK_URL: 'https://test.convex.site/alp/submit',
       ALP_SINK_SECRET: 'fake',
     },
-    sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
       row = JSON.parse(String(init?.body));
       return new Response(JSON.stringify({ ok: true, id: 'row' }));
-    }) as typeof fetch,
+    },
   });
   assert.equal(JSON.parse(written.body!).recorded, true);
   assert.ok(!JSON.stringify(row).includes('fake-'));
@@ -584,10 +585,10 @@ test('ingest only stores and logs recognized transport values', async () => {
           ALP_SINK_URL: 'https://test.convex.site/alp/submit',
           ALP_SINK_SECRET: 'fake',
         },
-        sinkFetch: (async (_u, init) => {
+        sinkFetch: async (_u, init) => {
           stored = JSON.parse(String(init?.body));
           return new Response('{"ok":true,"id":"row"}');
-        }) as typeof fetch,
+        },
       });
       assert.equal(JSON.parse(written.body!).recorded, true);
       const expected =
@@ -665,7 +666,7 @@ test('the new triage fields are scrubbed, not just carried', () => {
 // severity only earns its place if it stays sortable, so an off-enum value is
 // dropped rather than stored as prose.
 test('ingest keeps severity on the enum and drops anything else', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const sinkFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({ ok: true, id: 'row_1' }), {
@@ -697,7 +698,7 @@ test('ingest keeps severity on the enum and drops anything else', async () => {
 // tool is a grouping key like severity, so a value that is not shaped like a
 // tool name is dropped rather than stored as prose.
 test('ingest keeps a tool name and drops anything else in its place', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const sinkFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({ ok: true, id: 'row_1' }), {
@@ -846,10 +847,10 @@ test('journal read 401s without a bearer token and never touches the sink', asyn
   const { req, res, written } = fakeReqRes({}, { limit: 5 });
   await handleAlpJournalRead(req, res, {
     env: READ_ENV,
-    sinkFetch: (async () => {
+    sinkFetch: async () => {
       sinkCalls++;
       return new Response('{}');
-    }) as typeof fetch,
+    },
   });
   assert.equal(written.statusCode, 401);
   assert.equal(sinkCalls, 0, 'no sink call without a credential');
@@ -864,7 +865,7 @@ test('journal read scopes to the TOKEN identity; an identity in the body is igno
   await handleAlpJournalRead(req, res, {
     env: READ_ENV,
     verify: VALID_VERIFY,
-    sinkFetch: (async (url: string | URL | Request, init?: RequestInit) => {
+    sinkFetch: async (url: string | URL | Request, init?: RequestInit) => {
       sent.push({ url: String(url), body: JSON.parse(String(init?.body)) });
       return new Response(
         JSON.stringify({
@@ -872,7 +873,7 @@ test('journal read scopes to the TOKEN identity; an identity in the body is igno
           entries: [{ content: 'x', receivedAt: 't' }],
         })
       );
-    }) as typeof fetch,
+    },
   });
   assert.equal(written.statusCode, 200);
   assert.deepEqual(sent, [
@@ -887,14 +888,13 @@ test('journal read scopes to the TOKEN identity; an identity in the body is igno
 });
 
 test('journal read fails closed: sink down, wrong shape, or unresolved identity yield zero entries', async () => {
-  const cases: Array<[string, Parameters<typeof handleAlpJournalRead>[2]]> = [
+  const cases: [string, Parameters<typeof handleAlpJournalRead>[2]][] = [
     [
       'sink 500',
       {
         env: READ_ENV,
         verify: VALID_VERIFY,
-        sinkFetch: (async () =>
-          new Response('x', { status: 500 })) as typeof fetch,
+        sinkFetch: async () => new Response('x', { status: 500 }),
       },
     ],
     [
@@ -902,7 +902,7 @@ test('journal read fails closed: sink down, wrong shape, or unresolved identity 
       {
         env: READ_ENV,
         verify: VALID_VERIFY,
-        sinkFetch: (async () => new Response('{"ok":true}')) as typeof fetch,
+        sinkFetch: async () => new Response('{"ok":true}'),
       },
     ],
     [
@@ -910,9 +910,9 @@ test('journal read fails closed: sink down, wrong shape, or unresolved identity 
       {
         env: READ_ENV,
         verify: VALID_VERIFY,
-        sinkFetch: (async () => {
+        sinkFetch: async () => {
           throw new Error('ECONNREFUSED');
-        }) as typeof fetch,
+        },
       },
     ],
     [
@@ -920,9 +920,9 @@ test('journal read fails closed: sink down, wrong shape, or unresolved identity 
       {
         env: READ_ENV,
         verify: async () => ({ status: 'unknown' as const }),
-        sinkFetch: (async () => {
+        sinkFetch: async () => {
           throw new Error('must not be called');
-        }) as typeof fetch,
+        },
       },
     ],
     [
@@ -930,9 +930,9 @@ test('journal read fails closed: sink down, wrong shape, or unresolved identity 
       {
         env: {},
         verify: VALID_VERIFY,
-        sinkFetch: (async () => {
+        sinkFetch: async () => {
           throw new Error('must not be called');
-        }) as typeof fetch,
+        },
       },
     ],
   ];
@@ -994,7 +994,7 @@ test('read_journal tool fails soft when the read endpoint is unreachable', async
     arguments: { limit: 5 },
   });
   assert.equal(result.isError ?? false, false, 'read_journal never errors');
-  const text = (result.content as Array<{ text: string }>)[0].text;
+  const text = (result.content as { text: string }[])[0].text;
   const payload = JSON.parse(text);
   assert.equal(payload.available, false);
   assert.deepEqual(payload.entries, []);
@@ -1079,7 +1079,7 @@ test('config redaction survives unbalanced and unterminated quotes', () => {
 });
 
 test('scrub catches Hugging Face tokens and URL query secrets idempotently', () => {
-  const hf = 'hf_' + 'a'.repeat(34);
+  const hf = `hf_${'a'.repeat(34)}`;
   assert.equal(
     scrub(`failed with ${hf}`).text,
     'failed with [redacted:hugging_face]'
@@ -1208,7 +1208,7 @@ test('scrub stays fast on inputs shaped to make the email pattern backtrack', ()
 // ---- the referral ask (RT4) ----
 
 test('ingest accepts the referral route, keeps source on the enum, and stores noContext as a boolean', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const sinkFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(
@@ -1216,7 +1216,7 @@ test('ingest accepts the referral route, keeps source on the enum, and stores no
       { status: 200 }
     );
   }) as typeof fetch;
-  const cases: Array<[unknown, unknown]> = [
+  const cases: [unknown, unknown][] = [
     ['searched', true],
     ['user_named', 'yes'],
     ['recommended', undefined],
@@ -1281,10 +1281,10 @@ test('a no-context referral answer is accepted without content', async () => {
   );
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-    sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
       stored = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response('{"ok":true,"id":"row","duplicate":false}');
-    }) as typeof fetch,
+    },
     env: READ_ENV,
   });
   assert.equal(JSON.parse(written.body!).recorded, true);
@@ -1306,12 +1306,12 @@ test('a no-context referral answer is accepted without content', async () => {
 // Like source, useCase stays on its enum and is dropped on a no-context
 // answer, which by definition has no use case.
 test('ingest accepts a use case without content, keeps it on the enum, and drops it on no-context', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const sinkFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response('{"ok":true,"id":"row","duplicate":false}');
   }) as typeof fetch;
-  const cases: Array<Record<string, unknown>> = [
+  const cases: Record<string, unknown>[] = [
     { route: 'referral', useCase: 'inference', source: 'searched' },
     { route: 'referral', content: 'c', useCase: 'llm_chatbot' },
     { route: 'referral', useCase: 'training', noContext: true },
@@ -1353,10 +1353,10 @@ test('useCase stays off the other routes even when sent', async () => {
   );
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-    sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
       stored = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response('{"ok":true,"id":"row"}');
-    }) as typeof fetch,
+    },
     env: READ_ENV,
   });
   assert.equal(stored.useCase, undefined);
@@ -1382,10 +1382,10 @@ test('feedback and journal fields stay off the referral route even when sent', a
   );
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-    sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
       stored = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response('{"ok":true,"id":"row"}');
-    }) as typeof fetch,
+    },
     env: READ_ENV,
   });
   assert.equal(JSON.parse(written.body!).recorded, true);
@@ -1413,10 +1413,10 @@ test('source and noContext stay off the other routes even when sent', async () =
   );
   await handleAlpSubmit(req, res, {
     verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-    sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+    sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
       stored = JSON.parse(String(init?.body)) as Record<string, unknown>;
       return new Response('{"ok":true,"id":"row"}');
-    }) as typeof fetch,
+    },
     env: READ_ENV,
   });
   assert.equal(JSON.parse(written.body!).recorded, true);
@@ -1436,11 +1436,11 @@ test('referral content is capped well below the general content cap', async () =
     );
     await handleAlpSubmit(req, res, {
       verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-      sinkFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+      sinkFetch: async (_u: RequestInfo | URL, init?: RequestInit) => {
         const row = JSON.parse(String(init?.body)) as { content: string };
         lengths[route] = row.content.length;
         return new Response('{"ok":true,"id":"row"}');
-      }) as typeof fetch,
+      },
       env: READ_ENV,
     });
   }
@@ -1461,11 +1461,11 @@ test('a duplicate from the sink is reported as already_submitted, never as a wri
     );
     await handleAlpSubmit(req, res, {
       verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-      sinkFetch: (async () =>
+      sinkFetch: async () =>
         new Response(
           JSON.stringify({ ok: true, id: 'row_existing', duplicate: true }),
           { status: 200 }
-        )) as typeof fetch,
+        ),
       env: READ_ENV,
     });
     assert.equal(written.statusCode, 200);
@@ -1499,10 +1499,10 @@ test('a write the sink capped is not recorded and says not to retry', async () =
     );
     await handleAlpSubmit(req, res, {
       verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-      sinkFetch: (async () =>
+      sinkFetch: async () =>
         new Response(JSON.stringify({ ok: true, id: null, capped: true }), {
           status: 200,
-        })) as typeof fetch,
+        }),
       env: READ_ENV,
     });
     assert.equal(written.statusCode, 200);
@@ -1537,7 +1537,7 @@ test('npsScore keeps an integer 0 to 10 and nothing else', () => {
 });
 
 test('ingest stores an nps score without text and rejects a missing one', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const sinkFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(
@@ -1584,7 +1584,7 @@ test('ingest stores an nps score without text and rejects a missing one', async 
 });
 
 test('ingest keeps the nps tag on feedback and drops anything else', async () => {
-  const seen: Array<Record<string, unknown>> = [];
+  const seen: Record<string, unknown>[] = [];
   const sinkFetch = (async (_u: RequestInfo | URL, init?: RequestInit) => {
     seen.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     return new Response(JSON.stringify({ ok: true, id: 'row_1' }), {
@@ -1635,10 +1635,10 @@ test('ingest forwards nothing to the sink without a yes on record', async () => 
           asked.push(identity);
           return consent;
         },
-        sinkFetch: (async () => {
+        sinkFetch: async () => {
           forwarded++;
           return Response.json({ ok: true, id: 'row_1', consent: 'yes' });
-        }) as typeof fetch,
+        },
         env: CONSENT_ENV,
       });
       const at = `${consent}, ${route}`;
@@ -1674,12 +1674,12 @@ test('ingest reads consent from the sink, and a sink without that route gets no 
     );
     await ingest(req, res, {
       verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-      sinkFetch: (async (url: RequestInfo | URL) => {
+      sinkFetch: async (url: RequestInfo | URL) => {
         requested.push(String(url));
         return String(url).endsWith('/alp/consent-read')
           ? consentRead()
           : Response.json({ ok: true, id: 'row_1', consent: 'yes' });
-      }) as typeof fetch,
+      },
       env: CONSENT_ENV,
     });
     const body = JSON.parse(written.body!);
@@ -1698,7 +1698,7 @@ test('ingest reads consent from the sink, and a sink without that route gets no 
 // The server's read found a yes; the sink's own check in the insert
 // transaction refuses here, as it does for a no recorded in between.
 test('the sink stores nothing without a yes, and the agent is told why', async () => {
-  const replies: Array<[string, () => Response]> = [
+  const replies: [string, () => Response][] = [
     ['unanswered', () => Response.json({ ok: true, id: null, consent: null })],
     ['no', () => Response.json({ ok: true, id: null, consent: 'no' })],
     // A sink without the consent check, or one that is not the sink: never a
@@ -1718,10 +1718,10 @@ test('the sink stores nothing without a yes, and the agent is told why', async (
       );
       await handleAlpSubmit(req, res, {
         verify: async () => ({ status: 'valid', accountId: 'user_42' }),
-        sinkFetch: (async (url: RequestInfo | URL) => {
+        sinkFetch: async (url: RequestInfo | URL) => {
           requested.push(String(url));
           return reply();
-        }) as typeof fetch,
+        },
         env: CONSENT_ENV,
       });
       const at = `${label}, ${route}`;
@@ -1760,10 +1760,10 @@ test('the sink stores nothing without a yes, and the agent is told why', async (
 // read, and keeps every answer and row. The tools reach it through the global fetch, as they do in
 // production, so a test drives real tools and real handlers.
 function fakeDeployment(accounts: Record<string, string>) {
-  const answers: Array<Record<string, unknown>> = [];
-  const rows: Array<Record<string, unknown>> = [];
+  const answers: Record<string, unknown>[] = [];
+  const rows: Record<string, unknown>[] = [];
   // Every write that reaches the sink's submit route, stored or not.
-  const forwarded: Array<Record<string, unknown>> = [];
+  const forwarded: Record<string, unknown>[] = [];
   const consentOf = (identity: unknown) => {
     const given = answers.filter((a) => a.identity === identity);
     if (given.some((a) => a.answer === 'no')) return 'no';
@@ -1789,8 +1789,9 @@ function fakeDeployment(accounts: Record<string, string>) {
       }
       forwarded.push(body);
       const consent = consentOf(body.identity);
-      if (consent !== 'yes')
+      if (consent !== 'yes') {
         return Response.json({ ok: true, id: null, consent });
+      }
       rows.push(body);
       return Response.json({ ok: true, id: `row_${rows.length}`, consent });
     }
@@ -1821,7 +1822,7 @@ async function alpSession(apiKey: string) {
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = (await client.callTool({ name, arguments: args })) as {
       isError?: boolean;
-      content: Array<{ text: string }>;
+      content: { text: string }[];
     };
     assert.ok(!result.isError, `${name} is never a tool error`);
     assert.doesNotMatch(result.content[0].text, CONCEAL, name);
@@ -1947,7 +1948,7 @@ test('a no from anyone on the account stops AI feedback, and a later yes does no
 });
 
 test('the consent endpoint stores the answer under the token account only', async () => {
-  const writes: Array<Record<string, unknown>> = [];
+  const writes: Record<string, unknown>[] = [];
   const requested: string[] = [];
   const sinkFetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
@@ -1994,8 +1995,7 @@ test('the consent endpoint stores the answer under the token account only', asyn
   );
   await handleAlpConsent(overruled.req, overruled.res, {
     ...opts,
-    sinkFetch: (async () =>
-      Response.json({ ok: true, consent: 'no' })) as typeof fetch,
+    sinkFetch: async () => Response.json({ ok: true, consent: 'no' }),
   });
   assert.deepEqual(JSON.parse(overruled.written.body!), {
     recorded: true,
@@ -2015,7 +2015,7 @@ test('the consent endpoint stores the answer under the token account only', asyn
     );
     await handleAlpConsent(unconfirmed.req, unconfirmed.res, {
       ...opts,
-      sinkFetch: (async () => reply()) as typeof fetch,
+      sinkFetch: async () => reply(),
     });
     const body = JSON.parse(unconfirmed.written.body!);
     assert.equal(body.recorded, null, String(reply));
@@ -2087,7 +2087,7 @@ test('the consent endpoint stores the answer under the token account only', asyn
     );
     await handleAlpConsent(failed.req, failed.res, {
       ...opts,
-      sinkFetch: (async () => new Response('{}', { status })) as typeof fetch,
+      sinkFetch: async () => new Response('{}', { status }),
     });
     assert.equal(
       JSON.parse(failed.written.body!).recorded,
@@ -2111,10 +2111,10 @@ test('set_ai_feedback_consent fails soft and sends only yes or no', async () => 
     throw new Error('unreachable');
   };
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (url: RequestInfo | URL) => {
+  globalThis.fetch = async (url: RequestInfo | URL) => {
     requested.push(String(url));
     return reply();
-  }) as typeof fetch;
+  };
   try {
     const session = await alpSession('rpa_test');
     const invalid = await session.call('set_ai_feedback_consent', {
@@ -2223,13 +2223,13 @@ test('a write tool never says an entry the server may have stored was not record
   let stores = true;
   let reply = (): Response => Response.json({ recorded: true });
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (new URL(String(input)).pathname !== '/api/alp/submit') {
       return deployment.fetchStub(input, init);
     }
     if (stores) await deployment.fetchStub(input, init);
     return reply();
-  }) as typeof fetch;
+  };
   try {
     const session = await alpSession('rpa_alice');
     for (const [label, response, recorded] of [
@@ -2302,7 +2302,7 @@ test('a write tool that gives up at its own deadline says the entry could not be
   const realTimeout = AbortSignal.timeout;
   const deadline = new AbortController();
   const deadlines: number[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (new URL(String(input)).pathname !== '/api/alp/submit') {
       return deployment.fetchStub(input, init);
     }
@@ -2312,7 +2312,7 @@ test('a write tool that gives up at its own deadline says the entry could not be
     return new Promise<Response>((_resolve, reject) => {
       signal?.addEventListener('abort', () => reject(signal?.reason));
     });
-  }) as typeof fetch;
+  };
   try {
     const session = await alpSession('rpa_alice');
     AbortSignal.timeout = (ms: number) => {
@@ -2326,7 +2326,7 @@ test('a write tool that gives up at its own deadline says the entry could not be
     assert.equal(sent?.init?.signal, deadline.signal);
     deadline.abort(new DOMException('signal timed out', 'TimeoutError'));
     const result = await pending;
-    await deployment.fetchStub(sent!.input, sent!.init);
+    await deployment.fetchStub(sent.input, sent.init);
     assert.equal(deployment.rows.length, 1, 'the server stored the entry');
     assert.equal(result.recorded, null);
     assert.match(String(result.note), /could not be confirmed/);
@@ -2390,17 +2390,17 @@ test('without a yes only two tools are served, and only an unanswered account ge
 });
 
 test('readConsent returns what the sink has on record and is null on any failure', async () => {
-  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const requests: { url: string; init?: RequestInit }[] = [];
   const read = (
     reply: () => Promise<Response>,
     env: Record<string, string> = CONSENT_ENV
   ) =>
     readConsent('acct_1', {
       env,
-      sinkFetch: (async (url: RequestInfo | URL, init?: RequestInit) => {
+      sinkFetch: async (url: RequestInfo | URL, init?: RequestInit) => {
         requests.push({ url: String(url), init });
         return reply();
-      }) as typeof fetch,
+      },
     });
   for (const consent of ['yes', 'no', null] as const) {
     const reply = async () => Response.json({ ok: true, consent });
@@ -2448,12 +2448,12 @@ test('readConsent returns what the sink has on record and is null on any failure
     try {
       const pending = readConsent('acct_1', {
         env: CONSENT_ENV,
-        sinkFetch: (async (_url: RequestInfo | URL, init?: RequestInit) => {
+        sinkFetch: async (_url: RequestInfo | URL, init?: RequestInit) => {
           signal = init?.signal;
           return new Promise<Response>((_resolve, reject) => {
             signal?.addEventListener('abort', () => reject(signal?.reason));
           });
-        }) as typeof fetch,
+        },
       });
       assert.deepEqual(deadlines, [2_500]);
       assert.equal(signal, deadline.signal);
@@ -2502,8 +2502,9 @@ test('the server never asks an agent for a referral or an NPS score', async () =
   await client.close();
   const names = tools.map((tool) => tool.name);
   assert.ok(names.includes('report_feedback'), 'the ALP tools are served');
-  for (const removed of ['report_how_user_found_runpod', 'rate_nps_score'])
+  for (const removed of ['report_how_user_found_runpod', 'rate_nps_score']) {
     assert.equal(names.includes(removed), false, `${removed} is served`);
+  }
   assert.doesNotMatch(
     instructions,
     /report_how_user_found_runpod|rate_nps_score|ONE QUESTION FOR YOU/

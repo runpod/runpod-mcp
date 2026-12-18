@@ -138,11 +138,12 @@ test('instructions have every billable create wait for the user', () => {
     'nobody to reply, no cluster': ['nobody', 'output', 'never', 'cluster'],
     'a list of what was created': ['list', 'created'],
   };
-  for (const [name, words] of Object.entries(cases))
+  for (const [name, words] of Object.entries(cases)) {
     assert.ok(
       sentences.some((sentence) => words.every((word) => sentence.has(word))),
       name
     );
+  }
 });
 
 test('every journey the instructions route to is a served guide', () => {

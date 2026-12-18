@@ -19,8 +19,8 @@ import { HttpError, missingKeyError } from './http-error.js';
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 export interface GraphqlClient {
-  public<T>(query: string): Promise<T>;
-  authed<T>(query: string, variables?: Record<string, unknown>): Promise<T>;
+  public: <T>(query: string) => Promise<T>;
+  authed: <T>(query: string, variables?: Record<string, unknown>) => Promise<T>;
 }
 
 export interface GraphqlClientOptions {
@@ -100,10 +100,10 @@ export function createGraphqlClient(
     // the failure status comes from the error, never the 200: a failed call
     // reported as 200 gets no recovery hint and is logged as a 200.
     if (Array.isArray(result.errors) && result.errors.length > 0) {
-      const errors = result.errors as Array<{
+      const errors = result.errors as {
         message?: unknown;
         extensions?: { code?: unknown };
-      }>;
+      }[];
       throw new HttpError(
         `GraphQL error: ${errors.map((e) => String(e?.message ?? JSON.stringify(e))).join(', ')}`,
         graphqlErrorStatus(errors[0]?.extensions?.code),

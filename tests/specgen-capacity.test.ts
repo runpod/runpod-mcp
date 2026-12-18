@@ -50,8 +50,8 @@ function mockGraphql(t: { mock: { method: typeof test.mock.method } }) {
   return queries;
 }
 
-function rowsOf(payload: unknown): Array<Record<string, unknown>> {
-  return (payload as { gpus: Array<Record<string, unknown>> }).gpus;
+function rowsOf(payload: unknown): Record<string, unknown>[] {
+  return (payload as { gpus: Record<string, unknown>[] }).gpus;
 }
 
 test('matrix mode returns each cloud price next to the cheapest one', async (t) => {
@@ -91,7 +91,7 @@ test('probe mode pages its GPUs like every other list', async (t) => {
   const ctx = createToolContext({ apiKey: 'test-key', sdkRetry: false });
   type Page = {
     probedCudaVersions: string[];
-    gpus: Array<{ id: string }>;
+    gpus: { id: string }[];
     pagination: {
       returned: number;
       hasNextPage: boolean;

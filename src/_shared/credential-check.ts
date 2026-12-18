@@ -80,7 +80,7 @@ export interface CredentialCheckerHandle {
 interface AuthProbeResponse {
   ok: boolean;
   status: number;
-  json(): Promise<unknown>;
+  json: () => Promise<unknown>;
 }
 
 type AuthProbeFetch = (
@@ -236,8 +236,9 @@ export function createCredentialChecker(deps: {
         data?: { myself?: { id?: string } | null };
         errors?: unknown[];
       };
-      if (result?.data?.myself?.id)
+      if (result?.data?.myself?.id) {
         return { status: 'valid', accountId: result.data.myself.id };
+      }
       // A GraphQL response that carries errors is NOT authoritative about the
       // credential. Per the GraphQL spec a resolver failure on the nullable
       // `myself` field answers HTTP 200 with `myself: null` AND an `errors`

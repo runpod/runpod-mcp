@@ -1,6 +1,5 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-
 import { rateLimitHint } from '#src/_shared/rate-limit';
 
 // A bare "429 - rate limit exceeded" invites an immediate retry — the worst
@@ -714,7 +713,7 @@ describe('429 rate-limit hint — never under-reports unhedged', () => {
     // An extractor that silently fails to parse turns this whole suite into a
     // no-op, so treat a wait we can't read as a failure of the test, not a pass.
     assert.ok(
-      m || !/wait /.test(hint),
+      m || !hint.includes('wait '),
       `oracle could not read the wait out of: ${hint}`
     );
     if (!m) return { seconds: null, hedged: false };
@@ -759,12 +758,13 @@ describe('429 rate-limit hint — never under-reports unhedged', () => {
         // `r` is also sometimes present but unreadable, which is a different
         // case from absent and the one the `dropped` guard exists for — a
         // member that shows a reset while never establishing it is at zero.
-        if (rnd() > 0.1)
+        if (rnd() > 0.1) {
           parts.push(
             rnd() < 0.15
               ? `r=${pick(['abc', '', '-1', '1.5', '0x10', '1e3'])}`
               : `r=${rnd() < 0.6 ? 0 : Math.floor(rnd() * 3000)}`
           );
+        }
         if (rnd() > 0.2) parts.push(`t=${Math.floor(rnd() * 5000)}`);
         members.push(parts.join(';') + pick(extras));
       }

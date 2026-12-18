@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { IncomingMessage, ServerResponse } from 'node:http';
-
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createCredentialChecker } from '#src/_shared/credential-check';
 import {
   defaultCredentialChecker,
@@ -518,7 +517,7 @@ describe('handleMcpRequest — standalone GET SSE stream is refused', () => {
       },
     });
     assert.equal(written.statusCode, 405);
-    assert.equal(written.headers!['Allow'], 'POST, DELETE');
+    assert.equal(written.headers!.Allow, 'POST, DELETE');
     const body = JSON.parse(written.body!) as {
       jsonrpc: string;
       error: { code: number; message: string };
@@ -576,7 +575,7 @@ describe('handleMcpRequest — credential pre-flight', () => {
     assert.ok(challenge);
     // No credential was presented, so RFC 6750 3.1 requires error be ABSENT.
     // Without this the two 401s are byte-identical and indistinguishable.
-    assert.equal(/error=/.test(challenge), false, challenge);
+    assert.equal(challenge.includes('error='), false, challenge);
     assert.equal(checkerCalls, 0);
   });
 
@@ -853,10 +852,7 @@ describe('createCredentialChecker — races and eviction order', () => {
       fetch: (_url, init) =>
         new Promise((resolve) =>
           pending.push({
-            token: (init.headers.Authorization as string).replace(
-              'Bearer ',
-              ''
-            ),
+            token: init.headers.Authorization.replace('Bearer ', ''),
             resolve,
           })
         ),

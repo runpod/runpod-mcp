@@ -69,7 +69,7 @@ test('curated tools preserve upstream failures, re-auth and wait hints through M
               'client errors must not be polled repeatedly'
             );
             const payload = JSON.parse(
-              (result.content as Array<{ text: string }>)[0].text
+              (result.content as { text: string }[])[0].text
             );
             if (status === 429) assert.match(payload.hint, /120s/);
             if (status === 401) assert.match(payload.hint, /key.*invalid/);
@@ -110,14 +110,14 @@ test('SSE connection timeout is a tool error; established streams still yield sn
   const silent = createSseReader({
     apiKey: 'fake',
     connectTimeoutMs: 20,
-    fetchImpl: ((input, init) =>
+    fetchImpl: (input, init) =>
       new Promise<Response>((_resolve, reject) => {
         const signal =
           init?.signal ?? (input instanceof Request ? input.signal : undefined);
         signal!.addEventListener('abort', () => reject(signal!.reason), {
           once: true,
         });
-      })) as typeof fetch,
+      }),
   });
   const failed = await runTool(async () => ({
     ok: true,
@@ -132,7 +132,7 @@ test('SSE connection timeout is a tool error; established streams still yield sn
   for (const frame of ['', 'data: {"line":"startup complete"}\n\n']) {
     const reader = createSseReader({
       apiKey: 'fake',
-      fetchImpl: (async (input, init) =>
+      fetchImpl: async (input, init) =>
         new Response(
           new ReadableStream<Uint8Array>({
             start(controller) {
@@ -148,7 +148,7 @@ test('SSE connection timeout is a tool error; established streams still yield sn
             },
           }),
           { headers: { 'content-type': 'text/event-stream' } }
-        )) as typeof fetch,
+        ),
     });
     const snapshot = await collectLogSnapshot(
       reader,
@@ -222,7 +222,7 @@ test('plain-text runtime and primitive JSON SDK errors retain Retry-After throug
       const result = await client.callTool(call);
       assert.equal(result.isError, true);
       const payload = JSON.parse(
-        (result.content as Array<{ text: string }>)[0].text
+        (result.content as { text: string }[])[0].text
       );
       assert.match(payload.hint, /120s/);
       assert.match(JSON.stringify(payload), /Too Many Requests/);
@@ -238,8 +238,9 @@ test('stream errors retain earlier output and upstream recovery hints through MC
   const ctx = createToolContext({ apiKey: 'fake' });
   let polls = 0;
   ctx.runtime = async () => {
-    if (++polls === 1)
+    if (++polls === 1) {
       return { status: 'IN_PROGRESS', stream: [{ output: 'first chunk' }] };
+    }
     throw new HttpError('Rate limited', 429, { hint: 'Wait 60 seconds' });
   };
   const server = createSpecgenServer(ctx, 'test');
@@ -252,7 +253,7 @@ test('stream errors retain earlier output and upstream recovery hints through MC
       arguments: { endpointId: 'ep', jobId: 'job' },
     });
     assert.equal(result.isError, true);
-    const content = result.content as Array<{ text: string }>;
+    const content = result.content as { text: string }[];
     const payload = JSON.parse(content[0].text);
     assert.deepEqual(payload.detail.stream, [{ output: 'first chunk' }]);
     assert.equal(payload.hint, 'Wait 60 seconds');
@@ -288,8 +289,9 @@ test('exhausted streaming polls produce an MCP tool error and preserve collected
   const ctx = createToolContext({ apiKey: 'fake' });
   let polls = 0;
   ctx.runtime = async () => {
-    if (++polls === 1)
+    if (++polls === 1) {
       return { status: 'IN_PROGRESS', stream: ['partial output'] };
+    }
     throw new HttpError('Unavailable', 503, {});
   };
   const server = createSpecgenServer(ctx, 'test');
@@ -302,9 +304,7 @@ test('exhausted streaming polls produce an MCP tool error and preserve collected
       arguments: { endpointId: 'ep', jobId: 'job' },
     });
     assert.equal(result.isError, true);
-    const payload = JSON.parse(
-      (result.content as Array<{ text: string }>)[0].text
-    );
+    const payload = JSON.parse((result.content as { text: string }[])[0].text);
     assert.deepEqual(payload.detail.stream, ['partial output']);
     assert.match(payload.error, /5 consecutive errors/);
     assert.equal(polls, 6);
@@ -342,8 +342,9 @@ test('budget-expiring stream failures retain earlier chunks and upstream status'
       holdMs: 10,
       pollIntervalMs: 0,
       poll: async () => {
-        if (++polls === 1)
+        if (++polls === 1) {
           return { status: 'IN_PROGRESS', stream: ['saved chunk'] };
+        }
         now = 20;
         throw new HttpError('Unavailable', 503, {});
       },
@@ -376,7 +377,7 @@ test('billing and permission failures give actionable guidance through MCP', asy
       });
       assert.equal(result.isError, true);
       const payload = JSON.parse(
-        (result.content as Array<{ text: string }>)[0].text
+        (result.content as { text: string }[])[0].text
       );
       assert.match(payload.hint, /Runpod console/);
       assert.match(payload.hint, status === 402 ? /balance/ : /permission/);
@@ -410,7 +411,7 @@ test('primitive and array SDK failures retain payloads and recovery guidance thr
       });
       assert.equal(result.isError, true);
       const payload = JSON.parse(
-        (result.content as Array<{ text: string }>)[0].text
+        (result.content as { text: string }[])[0].text
       );
       assert.match(payload.hint, /permission/);
       if (error !== null) assert.deepEqual(payload.error, error);
@@ -464,7 +465,7 @@ async function callWithFetch(
     const result = await client.callTool(call);
     return {
       isError: result.isError,
-      payload: JSON.parse((result.content as Array<{ text: string }>)[0].text),
+      payload: JSON.parse((result.content as { text: string }[])[0].text),
     };
   } finally {
     globalThis.fetch = original;

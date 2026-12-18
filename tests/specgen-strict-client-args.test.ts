@@ -178,7 +178,7 @@ async function hintFor(status: number, body: unknown): Promise<string> {
     await Promise.all([server.connect(st), client.connect(ct)]);
     const result = await client.callTool({ name: 'list-pods', arguments: {} });
     assert.equal(result.isError, true);
-    return JSON.parse((result.content as Array<{ text: string }>)[0].text).hint;
+    return JSON.parse((result.content as { text: string }[])[0].text).hint;
   } finally {
     await Promise.all([client.close(), server.close()]);
   }
@@ -254,7 +254,7 @@ async function callCurated(
     const result = await client.callTool({ name, arguments: args });
     return {
       isError: result.isError === true,
-      payload: JSON.parse((result.content as Array<{ text: string }>)[0].text),
+      payload: JSON.parse((result.content as { text: string }[])[0].text),
     };
   } finally {
     await Promise.all([client.close(), server.close()]);
@@ -262,7 +262,7 @@ async function callCurated(
 }
 
 test('a null wait on get-job-status and runsync-endpoint is treated as omitted', async () => {
-  const calls: Array<{ path: string; body?: unknown }> = [];
+  const calls: { path: string; body?: unknown }[] = [];
   const ctx = createToolContext({ apiKey: 'fake' });
   Object.defineProperty(ctx, 'runtime', {
     value: async (
@@ -299,7 +299,7 @@ test('a null wait on get-job-status and runsync-endpoint is treated as omitted',
 });
 
 test('run-endpoint does not forward null optional fields in the job body', async () => {
-  const calls: Array<{ path: string; body?: unknown }> = [];
+  const calls: { path: string; body?: unknown }[] = [];
   const ctx = createToolContext({ apiKey: 'fake' });
   Object.defineProperty(ctx, 'runtime', {
     value: async (

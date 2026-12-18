@@ -140,13 +140,15 @@ function mapSchema(
           ),
         ];
       }
-      if (schemaArrays.has(key) && Array.isArray(value))
+      if (schemaArrays.has(key) && Array.isArray(value)) {
         return [
           key,
           value.map((child) => mapSchema(child, map, address, true)),
         ];
-      if (schemaChildren.has(key))
+      }
+      if (schemaChildren.has(key)) {
         return [key, mapSchema(value, map, childAddress(key, address))];
+      }
       return [key, value];
     })
   );
@@ -214,8 +216,9 @@ function normalizeSchema(
         else schema.description = context.compact(prose(schema.description));
       }
       for (const key of ['$ref', '$dynamicRef']) {
-        if (typeof schema[key] === 'string')
+        if (typeof schema[key] === 'string') {
           schema[key] = rewriteRef(schema[key]);
+        }
       }
       // Unicode property escapes (\p{Z}) are not portable: OpenAI's tool scan
       // rejects the whole schema over one. The API still enforces the rule,
@@ -223,8 +226,9 @@ function normalizeSchema(
       if (
         typeof schema.pattern === 'string' &&
         UNICODE_PROPERTY_ESCAPE.test(schema.pattern)
-      )
+      ) {
         delete schema.pattern;
+      }
       wrapConditionalBesideUnevaluated(schema);
       const discriminator = schema.discriminator as
         | { mapping?: Record<string, string> }
@@ -264,8 +268,9 @@ function referencedDefs(schema: unknown): string[] {
       ...Object.values(discriminator?.mapping ?? {}),
     ];
     for (const ref of refs) {
-      if (typeof ref === 'string' && ref.startsWith('#/$defs/'))
+      if (typeof ref === 'string' && ref.startsWith('#/$defs/')) {
         names.push(pointerName(ref, '#/$defs/'));
+      }
     }
     return node;
   });
@@ -281,8 +286,9 @@ function reachableDefs(
   while (queue.length) {
     const name = queue.pop()!;
     if (seen.has(name)) continue;
-    if (!Object.hasOwn(defs, name))
+    if (!Object.hasOwn(defs, name)) {
       throw new Error(`Missing schema definition: ${name}`);
+    }
     seen.add(name);
     queue.push(...referencedDefs(defs[name]));
   }
@@ -298,8 +304,9 @@ function resolveComponent<T extends { $ref?: string }>(
   while (value.$ref) {
     const ref = value.$ref;
     const prefix = `#/components/${kind}/`;
-    if (!ref.startsWith(prefix) || seen.has(ref))
+    if (!ref.startsWith(prefix) || seen.has(ref)) {
       throw new Error(`Unsupported or cyclic ${kind} reference: ${ref}`);
+    }
     seen.add(ref);
     const resolved = components[pointerName(ref, prefix)];
     if (!resolved) throw new Error(`Missing ${kind} reference: ${ref}`);
@@ -385,9 +392,9 @@ function compositionOnlyDefs(spec: SpecDocument): Set<string> {
     if (!node || typeof node !== 'object') return;
     for (const [key, value] of Object.entries(node)) {
       if (key === '$ref') note(value, inAllOf);
-      else if (key === 'allOf' && Array.isArray(value))
+      else if (key === 'allOf' && Array.isArray(value)) {
         for (const child of value) walk(child, true);
-      else walk(value, false);
+      } else walk(value, false);
     }
   };
   walk(spec.components ?? {}, false);
@@ -436,10 +443,11 @@ function schemaProperties(
 ): Record<string, Schema> {
   const resolve = (node: unknown): Schema | undefined => {
     let out = node as Schema | undefined;
-    for (let hop = 0; typeof out?.$ref === 'string' && hop < 8; hop++)
-      out = spec.components?.schemas?.[
-        pointerName(out.$ref as string, SCHEMA_PREFIX)
-      ] as Schema | undefined;
+    for (let hop = 0; typeof out?.$ref === 'string' && hop < 8; hop++) {
+      out = spec.components?.schemas?.[pointerName(out.$ref, SCHEMA_PREFIX)] as
+        | Schema
+        | undefined;
+    }
     return out && typeof out === 'object' ? out : undefined;
   };
   const s = resolve(schema);
@@ -472,8 +480,9 @@ function listShape(
   config: GeneratorConfig
 ): GeneratedTool['list'] {
   const takesCursor = params.some((p) => p.name === 'cursor');
-  if (method !== 'get' || !(op.operationId.startsWith('list') || takesCursor))
+  if (method !== 'get' || !(op.operationId.startsWith('list') || takesCursor)) {
     return undefined;
+  }
   const success = op.responses?.['200'];
   if (!success) return undefined;
   const body = resolveComponent(
@@ -485,23 +494,26 @@ function listShape(
   const rows = Object.keys(properties).filter(
     (key) => properties[key].type === 'array'
   );
-  if (rows.length !== 1)
+  if (rows.length !== 1) {
     throw new Error(
       `List operation ${op.operationId} needs exactly one array of rows in its 200 response, found ${rows.length}`
     );
+  }
   const apiMax = (
     operationParameters(pathItem, op, spec).find((p) => p.name === 'limit')
       ?.schema as { maximum?: number } | undefined
   )?.maximum;
-  if (apiMax !== undefined && apiMax < MAX_LIST_LIMIT)
+  if (apiMax !== undefined && apiMax < MAX_LIST_LIMIT) {
     throw new Error(
       `List operation ${op.operationId} caps limit at ${apiMax}, below the shared maximum ${MAX_LIST_LIMIT}`
     );
+  }
   // Without a pagination block the walk would stop after one API page.
-  if (takesCursor && !properties.pagination)
+  if (takesCursor && !properties.pagination) {
     throw new Error(
       `List operation ${op.operationId} takes a cursor but returns no pagination block`
     );
+  }
   const defaultLimit = config.listDefaultLimits?.[op.operationId];
   if (
     defaultLimit !== undefined &&
@@ -510,10 +522,11 @@ function listShape(
       defaultLimit >= 1 &&
       defaultLimit <= MAX_LIST_LIMIT
     )
-  )
+  ) {
     throw new Error(
       `listDefaultLimits for ${op.operationId} must be 1-${MAX_LIST_LIMIT}, got ${defaultLimit}`
     );
+  }
   return {
     rows: rows[0],
     paged: takesCursor ? 'api' : 'memory',
@@ -528,7 +541,7 @@ function listShape(
 // repeats: the API's own default page size, "no pagination", "a page holds
 // `limit` rows" (the size budget can stop a page earlier), and "follow
 // nextCursor".
-const API_PAGING_PROSE: Array<[RegExp, string]> = [
+const API_PAGING_PROSE: [RegExp, string][] = [
   [/;?\s*an omitted `limit` defaults to \d+[^.]*\./g, '.'],
   [/\s*Cursor pagination is not yet supported here;.*?\)\./g, ''],
   [/\s*The list is complete and takes no pagination parameters[^.]*\./g, ''],
@@ -556,8 +569,9 @@ function buildTool(
   defs: Record<string, unknown>,
   context: ProseContext
 ): GeneratedTool {
-  if (!op.operationId)
+  if (!op.operationId) {
     throw new Error(`Missing operationId: ${method} ${path}`);
+  }
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
   const params: GeneratedToolParam[] = [];
@@ -566,14 +580,17 @@ function buildTool(
       param.in !== 'path' &&
       param.in !== 'query' &&
       !(param.in === 'header' && param.name === 'Idempotency-Key')
-    )
+    ) {
       throw new Error(
         `Unsupported parameter location ${param.in}: ${op.operationId}`
       );
-    if (!param.name)
+    }
+    if (!param.name) {
       throw new Error(`Missing parameter name: ${op.operationId}`);
-    if (Object.hasOwn(properties, param.name))
+    }
+    if (Object.hasOwn(properties, param.name)) {
       throw new Error(`Ambiguous parameter ${param.name}: ${op.operationId}`);
+    }
     properties[param.name] = normalizeSchema(
       {
         ...(param.schema as Record<string, unknown>),
@@ -590,8 +607,9 @@ function buildTool(
     });
   }
   const list = listShape(method, pathItem, op, spec, params, config);
-  if (list)
+  if (list) {
     Object.assign(properties, listPaginationProperties(list.defaultLimit));
+  }
   const requestBody =
     op.requestBody &&
     resolveComponent(
@@ -602,10 +620,11 @@ function buildTool(
   const bodySchema = requestBody?.content?.['application/json']?.schema;
   const hasBody = bodySchema !== undefined;
   if (hasBody) {
-    if (Object.hasOwn(properties, 'body'))
+    if (Object.hasOwn(properties, 'body')) {
       throw new Error(
         `Parameter conflicts with request body: ${op.operationId}`
       );
+    }
     properties.body = normalizeSchema(
       bodySchema,
       `${op.operationId}.body`,
@@ -712,47 +731,55 @@ export function generateTools(
         defs,
         context
       );
-      if (names.has(tool.name))
+      if (names.has(tool.name)) {
         throw new Error(`Duplicate tool name: ${tool.name}`);
+      }
       names.add(tool.name);
       tools.push(tool);
     }
   }
-  if (unmatchedExclusions.size)
+  if (unmatchedExclusions.size) {
     throw new Error(
       `Excluded operations missing from spec: ${[...unmatchedExclusions].sort().join(', ')}`
     );
-  if (unmatchedDirectory.size)
+  }
+  if (unmatchedDirectory.size) {
     throw new Error(
       `Directory-described operations missing from spec: ${[...unmatchedDirectory].sort().join(', ')}`
     );
-  if (unmatchedTitles.size)
+  }
+  if (unmatchedTitles.size) {
     throw new Error(
       `Titled operations missing from spec: ${[...unmatchedTitles].sort().join(', ')}`
     );
-  if (unmatchedAnnotations.size)
+  }
+  if (unmatchedAnnotations.size) {
     throw new Error(
       `Annotated operations missing from spec: ${[...unmatchedAnnotations].sort().join(', ')}`
     );
-  if (unmatchedOnDemand.size)
+  }
+  if (unmatchedOnDemand.size) {
     throw new Error(
       `schemaOnDemand operations missing from spec: ${[...unmatchedOnDemand].sort().join(', ')}`
     );
+  }
   const unknownDefaults = Object.keys(config.listDefaultLimits ?? {}).filter(
     (operationId) =>
       !tools.some((tool) => tool.operationId === operationId && tool.list)
   );
-  if (unknownDefaults.length)
+  if (unknownDefaults.length) {
     throw new Error(
       `listDefaultLimits operations that are not generated lists: ${unknownDefaults.sort().join(', ')}`
     );
+  }
   const unmatchedOverrides = Object.keys(context.overrides).filter(
     (address) => !context.usedOverrides.has(address)
   );
-  if (unmatchedOverrides.length)
+  if (unmatchedOverrides.length) {
     throw new Error(
       `Property description overrides missing from spec: ${unmatchedOverrides.sort().join(', ')}`
     );
+  }
   return tools.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -771,11 +798,12 @@ function defType(
     if (!def || seen.has(name)) return undefined;
     return defType(def, defs, new Set([...seen, name]));
   }
-  if (Array.isArray(schema.allOf))
+  if (Array.isArray(schema.allOf)) {
     for (const member of schema.allOf) {
       const type = defType(member, defs, seen);
       if (type !== undefined) return type;
     }
+  }
   if (schema.properties) return 'object';
   const branches = schema.oneOf ?? schema.anyOf;
   if (Array.isArray(branches) && branches.length) {
@@ -783,8 +811,9 @@ function defType(
     if (
       typeof type === 'string' &&
       branches.every((branch) => defType(branch, defs, seen) === type)
-    )
+    ) {
       return type;
+    }
   }
   return undefined;
 }

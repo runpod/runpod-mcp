@@ -1,18 +1,16 @@
 {
+  "extends": "@runpod/typescript-config/base.json",
   "compilerOptions": {
     "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "declaration": true,
-    "declarationMap": true,
-    "sourceMap": true,
-    "strict": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "rootDir": ".",
-    "outDir": "dist"
+    "noEmit": true
   },
-  "include": ["src/**/*", "scripts/**/*", "specgen/generator/**/*"],
-  "exclude": ["dist", "build", "node_modules", "tsup.config.ts", "**/*.test.ts"]
+  "include": [
+    "src/**/*",
+    "scripts/**/*",
+    "specgen/generator/**/*",
+    "tests/**/*",
+    "evals/**/*",
+    "tsup.config.ts"
+  ],
+  "exclude": ["dist", "node_modules"]
 }

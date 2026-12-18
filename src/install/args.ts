@@ -39,8 +39,9 @@ export function parseWizardArgs(
     }
   };
   const setMode = (mode: 'hosted' | 'local') => {
-    if (parsed.mode && parsed.mode !== mode)
+    if (parsed.mode && parsed.mode !== mode) {
       parsed.errors.push('--hosted and --local cannot be combined');
+    }
     parsed.mode = mode;
   };
 
@@ -51,9 +52,9 @@ export function parseWizardArgs(
     else if (arg === '--hosted') setMode('hosted');
     else if (arg === '--local') setMode('local');
     else if (arg === '--client' || arg === '-c') addClients(argv[++i], arg);
-    else if (arg.startsWith('--client='))
+    else if (arg.startsWith('--client=')) {
       addClients(arg.slice('--client='.length), '--client');
-    else parsed.errors.push(`unknown option "${arg}"`);
+    } else parsed.errors.push(`unknown option "${arg}"`);
   }
   return parsed;
 }

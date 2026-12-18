@@ -10,6 +10,9 @@ import {
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { SERVER_NAME } from '../server.js';
+import { CONSENT_ASK, CONSENT_RULE } from '../alp/sink.js';
+import type { SearchFn } from '../search/knowledge.js';
 import type { ToolContext } from './context.js';
 import {
   argsAsSent,
@@ -38,7 +41,11 @@ import { serializeResult } from './serialize.js';
 import { getCapacity } from './tools/capacity.js';
 import { setEndpointGpus } from './tools/endpoint-gpus.js';
 import { hubTools } from './tools/hub.js';
-import { deductFromRunsyncWait, jobTools } from './tools/jobs.js';
+import {
+  deductFromRunsyncWait,
+  jobTools,
+  STATUS_WAIT_MAX_MS,
+} from './tools/jobs.js';
 import { listEndpoints } from './tools/list-endpoints.js';
 import { listTemplates } from './tools/list-templates.js';
 import { logTools } from './tools/logs.js';
@@ -55,8 +62,6 @@ import {
 } from './tools/knowledge.js';
 import { runTool } from './tools/util.js';
 import { createDescribeTool, similarNames } from './tools/describe.js';
-import { STATUS_WAIT_MAX_MS } from './tools/jobs.js';
-import { SERVER_NAME } from '../server.js';
 import {
   captureResourceCall,
   captureToolCall,
@@ -64,18 +69,16 @@ import {
   type ErrorClass,
 } from './analytics.js';
 import { createAlpTools, type AlpToolsOptions } from './tools/alp.js';
-import { CONSENT_ASK, CONSENT_RULE } from '../alp/sink.js';
 import { createSearchDocsTool } from './tools/search.js';
-import type { SearchFn } from '../search/knowledge.js';
 import {
   callerId,
   logToolCall,
   noopRateLimiter,
   type RateLimiter,
 } from './ops.js';
-
 import type { CuratedTool } from './types.js';
 import { DESCRIBE_TOOL_NAME, listTool } from './on-demand.js';
+
 export type { CuratedTool } from './types.js';
 
 // The curated overlay: tools whose backing plane the v2 spec does not cover
@@ -319,7 +322,7 @@ export function createSpecgenServer(
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    const args = (request.params.arguments ?? {}) as Record<string, unknown>;
+    const args = request.params.arguments ?? {};
 
     // Rate-limit seat: consulted before any tool work. The stub always admits;
     // a denial comes back as a retryable tool error, not a protocol failure.
@@ -394,10 +397,7 @@ export function createSpecgenServer(
           },
         }
       : curated && !curated.lenientArguments
-        ? validateArguments(
-            curated.inputSchema as { required?: unknown; properties?: unknown },
-            curatedArgs
-          )
+        ? validateArguments(curated.inputSchema, curatedArgs)
         : generated
           ? validateArguments(generated.inputSchema, args)
           : null;
@@ -423,12 +423,13 @@ export function createSpecgenServer(
           : [];
       if (violations.length) {
         logSchemaViolations(request.params.name, schemaMode, violations);
-        if (schemaMode === 'enforce')
+        if (schemaMode === 'enforce') {
           schemaRejected = {
             ok: false,
             status: 400,
             payload: invalidArgumentsPayload(violations),
           };
+        }
       }
     }
     // The directory profile does not run hosted image, video or audio models,
@@ -523,7 +524,7 @@ export function createSpecgenServer(
   ): Promise<ToolResult> {
     // Its own hint: the generic 404 advice ("verify the id with a list-
     // tool") sends the agent after a resource when the tool name is wrong.
-    if (!tool)
+    if (!tool) {
       return {
         ok: false,
         status: 404,
@@ -536,6 +537,7 @@ export function createSpecgenServer(
           hint: 'This server has no tool by that name. Call a tool from the list this server serves; the suggestions share a word with the name you sent.',
         },
       };
+    }
     return dispatchGeneratedTool(ctx.sdk, tool, args);
   }
 
@@ -551,7 +553,7 @@ const SHAPE_HINT =
 // names one of those causes gets a hint about that cause instead. The shape
 // hint stays for real validation failures (a 422, or a 400 carrying field
 // errors) and for anything unrecognised.
-const DETAIL_HINTS: ReadonlyArray<readonly [RegExp, string, ErrorClass]> = [
+const DETAIL_HINTS: readonly (readonly [RegExp, string, ErrorClass])[] = [
   [
     /no longer any instances available|no instances currently available|not enough free GPUs/i,
     "Capacity, not input: the request is valid but no machine can take it right now. Don't change the payload shape. Retry with another GPU type, data center, cloud, CUDA version or count, or try again later. For a stopped Pod, its host's GPUs are taken; that Pod can only start once they free up.",
@@ -583,8 +585,9 @@ export function errorClass(result: ToolResult): ErrorClass {
   const payload = asRecord(result.payload) ?? { error: result.payload };
   const detail = detailText(payload);
   if (status === 400 && detail) {
-    for (const [pattern, , cls] of DETAIL_HINTS)
+    for (const [pattern, , cls] of DETAIL_HINTS) {
       if (pattern.test(detail)) return cls;
+    }
   }
   if (status === 400 || status === 422) return 'validation';
   if (status === 401) return 'auth';
@@ -599,21 +602,27 @@ export function errorClass(result: ToolResult): ErrorClass {
 
 function errorHint(status: number, detail?: string): string | undefined {
   if (status === 400 && detail) {
-    for (const [pattern, hint] of DETAIL_HINTS)
+    for (const [pattern, hint] of DETAIL_HINTS) {
       if (pattern.test(detail)) return hint;
+    }
   }
   if (status === 400 || status === 422) return SHAPE_HINT;
   if (status === 401) return 'The Runpod API key is missing or invalid.';
-  if (status === 402)
+  if (status === 402) {
     return 'Check your account balance in the Runpod console before retrying billable operations; list-billing shows the recent spend behind it.';
-  if (status === 403)
+  }
+  if (status === 403) {
     return 'Check that this API key has permission for the requested resource and operation. Review its permissions in the Runpod console before retrying. A permission error on a resource you did not create is final: report it rather than retrying.';
-  if (status === 404)
+  }
+  if (status === 404) {
     return 'No such resource on this account: verify the id with the matching list- tool before retrying.';
-  if (status === 429)
+  }
+  if (status === 429) {
     return 'Rate limited: pause briefly, then retry the same call.';
-  if (status >= 500)
+  }
+  if (status >= 500) {
     return 'Upstream Runpod error: retry once; if it persists, report it as an API-side failure.';
+  }
   return undefined;
 }
 

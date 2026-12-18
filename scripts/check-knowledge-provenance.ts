@@ -23,10 +23,11 @@ const SLSA_PROVENANCE_V1 = 'https://slsa.dev/provenance/v1';
 try {
   const spec = process.argv[2] ?? pinnedSpec();
   const repository = await provenanceRepository(spec);
-  if (repository !== SOURCE_REPOSITORY)
+  if (repository !== SOURCE_REPOSITORY) {
     throw new Error(
       `${spec} was built from ${repository}, not ${SOURCE_REPOSITORY}.`
     );
+  }
   console.log(auditSignatures(spec));
   console.log(
     `knowledge-provenance: ${spec} has verified provenance from ${SOURCE_REPOSITORY}.`
@@ -44,10 +45,11 @@ function pinnedSpec(): string {
   };
   const version = dependencies?.[PACKAGE];
   if (!version) throw new Error(`package.json does not depend on ${PACKAGE}.`);
-  if (!/^\d+\.\d+\.\d+$/.test(version))
+  if (!/^\d+\.\d+\.\d+$/.test(version)) {
     throw new Error(
       `package.json must pin ${PACKAGE} to an exact version, not "${version}".`
     );
+  }
   return `${PACKAGE}@${version}`;
 }
 
@@ -56,8 +58,9 @@ async function provenanceRepository(spec: string): Promise<string> {
   const url = npm(['view', spec, 'dist.attestations.url']).trim();
   if (!url) throw new Error(`${spec} has no attestations on npm.`);
   const response = await fetch(url);
-  if (!response.ok)
+  if (!response.ok) {
     throw new Error(`npm answered ${response.status} for ${url}.`);
+  }
   const { attestations } = (await response.json()) as {
     attestations: {
       predicateType: string;
@@ -67,8 +70,9 @@ async function provenanceRepository(spec: string): Promise<string> {
   const provenance = attestations.find(
     (attestation) => attestation.predicateType === SLSA_PROVENANCE_V1
   );
-  if (!provenance)
+  if (!provenance) {
     throw new Error(`${spec} has no SLSA provenance attestation on npm.`);
+  }
   const statement = JSON.parse(
     Buffer.from(provenance.bundle.dsseEnvelope.payload, 'base64').toString(
       'utf8'
@@ -83,8 +87,9 @@ async function provenanceRepository(spec: string): Promise<string> {
   const repository =
     statement.predicate?.buildDefinition?.externalParameters?.workflow
       ?.repository;
-  if (!repository)
+  if (!repository) {
     throw new Error(`The provenance of ${spec} names no source repository.`);
+  }
   return repository;
 }
 

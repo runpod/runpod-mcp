@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import {
   CallToolRequestSchema,
@@ -28,13 +29,7 @@ import {
   profileForPath,
   type ServerProfile,
 } from './specgen/profile.js';
-import {
-  sdkBase,
-  serverlessBase,
-  authedGraphqlBase,
-  type Env,
-} from './_shared/hosts.js';
-import { IncomingMessage, ServerResponse } from 'node:http';
+import { sdkBase, serverlessBase, authedGraphqlBase } from './_shared/hosts.js';
 
 /**
  * Extract the bearer token from an HTTP request's Authorization header.
@@ -160,10 +155,10 @@ function writeUnauthorized(
 export const defaultCredentialChecker: CredentialCheckerHandle =
   createCredentialChecker({
     fetch: (url, init) => fetch(url, init),
-    url: () => authedGraphqlBase(process.env as Env),
+    url: () => authedGraphqlBase(process.env),
     // A GraphQL rejection is confirmed against the REST host the tools use, so
     // a key with GraphQL access = None is not locked out (runpod-mcp#190).
-    confirmUrl: () => `${sdkBase(process.env as Env)}/v2/account`,
+    confirmUrl: () => `${sdkBase(process.env)}/v2/account`,
   });
 
 const sameHost = (a: string, b: string) => normalizeUrl(a) === normalizeUrl(b);
@@ -213,7 +208,7 @@ function credentialCheckMayBeWrongEnvironment(env = process.env): boolean {
     !sameHost(sdkBase(envWithoutEmpties), sdkBase({})) ||
     !sameHost(serverlessBase(envWithoutEmpties), serverlessBase({}));
   const graphqlMoved = !sameHost(
-    authedGraphqlBase(envWithoutEmpties as Env),
+    authedGraphqlBase(envWithoutEmpties),
     authedGraphqlBase({})
   );
   // Skip whenever REST and the auth-GraphQL host DISAGREE about whether they are
@@ -415,7 +410,7 @@ function clientAddress(req: IncomingMessage): string | undefined {
 }
 
 interface RequestLog {
-  note(summary: RpcSummary): void;
+  note: (summary: RpcSummary) => void;
 }
 
 // Emits once the response is done (or the client went away) so the line carries

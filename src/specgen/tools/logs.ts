@@ -53,8 +53,9 @@ function clampInt(
   fallback: number | undefined
 ): number | undefined {
   const n = typeof value === 'number' ? value : Number(value);
-  if (value === undefined || value === null || !Number.isFinite(n))
+  if (value === undefined || value === null || !Number.isFinite(n)) {
     return fallback;
+  }
   return Math.min(max, Math.max(min, Math.trunc(n)));
 }
 

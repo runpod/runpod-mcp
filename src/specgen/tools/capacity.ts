@@ -31,10 +31,12 @@ interface CapacityGpu {
   lowestPrice?: {
     stockStatus: string | null;
     uninterruptablePrice: number | null;
-    gpuTypeCudaVersions?: Array<{
-      cudaVersion: string;
-      availability: string;
-    }> | null;
+    gpuTypeCudaVersions?:
+      | {
+          cudaVersion: string;
+          availability: string;
+        }[]
+      | null;
   } | null;
 }
 

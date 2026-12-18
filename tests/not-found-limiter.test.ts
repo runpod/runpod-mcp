@@ -25,7 +25,7 @@ function limiter(
   now = () => 1_000,
   onBlockStarted?: (tool: string, blockedUntil: number) => void
 ) {
-  const calls: Array<{ url: string; body: string; secret: string | null }> = [];
+  const calls: { url: string; body: string; secret: string | null }[] = [];
   const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
     calls.push({
       url: String(url),
@@ -61,8 +61,9 @@ test('only 404s are reported, with the secret and the hashed pair key', async ()
 
 test('404s from tools outside LOOP_LIMITED_TOOLS are not reported or blocked', async () => {
   const l = limiter(async () => Response.json({ blockedUntil: 61_000 }));
-  for (const tool of ['exec-pod', 'pod-action', 'get-job-status'])
+  for (const tool of ['exec-pod', 'pod-action', 'get-job-status']) {
     l.onToolResult(tool, 404);
+  }
   await flush();
   await flush();
   assert.equal(l.calls.length, 0);
@@ -104,7 +105,7 @@ test('a failing or unreachable sink fails open', async () => {
 });
 
 test('onBlockStarted fires only when the sink says this 404 started the block', async () => {
-  const started: Array<[string, number]> = [];
+  const started: [string, number][] = [];
   let replyStarted = true;
   const l = limiter(
     async () => Response.json({ blockedUntil: 61_000, started: replyStarted }),

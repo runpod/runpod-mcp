@@ -10,8 +10,9 @@ import { write, destructiveWrite } from './annotations.js';
 import { runTool } from './util.js';
 
 const podAction = generatedTools.find((tool) => tool.name === 'pod-action');
-if (!podAction)
+if (!podAction) {
   throw new Error('pod-action is missing from the generated tools');
+}
 
 const POD_ID = {
   type: 'object',

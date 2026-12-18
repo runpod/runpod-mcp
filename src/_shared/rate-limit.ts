@@ -253,8 +253,9 @@ function parseExhaustedWindows(header: string | null): ParsedWindows {
 // seconds it would replace.
 function humanWait(seconds: number): string {
   if (seconds < 120) return `~${seconds}s`;
-  if (seconds < 3600)
+  if (seconds < 3600) {
     return `~${Math.ceil(seconds / 60)} minutes (${seconds}s)`;
+  }
   if (seconds < 2 * 86400) {
     const hours = Math.ceil(seconds / 3600);
     return `~${hours} hour${hours === 1 ? '' : 's'} (${seconds}s)`;
@@ -358,7 +359,7 @@ export function rateLimitHint(
 // to hint precedence lands in every consumer at once.
 export function withRateLimitHint(
   payload: unknown,
-  headers: { get(name: string): string | null }
+  headers: { get: (name: string) => string | null }
 ): unknown {
   // Gateways can send plain text or JSON primitives. Preserve that detail
   // inside an object so every 429 can carry the same recovery hint.

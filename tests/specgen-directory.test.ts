@@ -68,8 +68,9 @@ test('directory profile: no ALP, guide or describe tools, and full schemas', asy
   await client.close();
 
   const names = new Set(tools.map((tool) => tool.name));
-  for (const [name, decision] of Object.entries(DIRECTORY_TOOLS))
+  for (const [name, decision] of Object.entries(DIRECTORY_TOOLS)) {
     assert.equal(names.has(name), decision.include, `${name}: wrong surface`);
+  }
   assert.deepEqual(resources, []);
   assert.equal(instructions, DIRECTORY_INSTRUCTIONS);
   assert.match(
@@ -92,18 +93,19 @@ test('directory profile: no ALP, guide or describe tools, and full schemas', asy
     if (!source) continue;
     const omitted = directoryOmittedInputs(tool.name);
     const properties = { ...(source.inputSchema.properties as object) };
-    for (const key of omitted.filter((k) => !k.includes('.')))
+    for (const key of omitted.filter((k) => !k.includes('.'))) {
       delete (properties as Record<string, unknown>)[key];
+    }
     assert.deepEqual(tool.inputSchema.properties, properties, tool.name);
     // Every omitted key names a real input, so a typo or a nested key the
     // listing cannot reach fails here; and the listing does not offer it.
     for (const key of omitted) {
       assert.ok(
-        inputAt(source.inputSchema as Schema, key),
+        inputAt(source.inputSchema, key),
         `${tool.name}: omitInputs ${key} is not an input`
       );
       assert.equal(
-        inputAt(tool.inputSchema as Schema, key),
+        inputAt(tool.inputSchema, key),
         undefined,
         `${tool.name}: ${key} is still listed`
       );
@@ -148,9 +150,11 @@ test('every tool has a directory decision, and every decision names a real tool'
     (name) => !served.includes(name)
   );
   assert.deepEqual(stale, [], 'Remove these from DIRECTORY_TOOLS');
-  for (const [name, decision] of Object.entries(DIRECTORY_TOOLS))
-    if (!decision.include)
+  for (const [name, decision] of Object.entries(DIRECTORY_TOOLS)) {
+    if (!decision.include) {
       assert.ok(decision.reason.trim(), `${name} needs an exclusion reason`);
+    }
+  }
 });
 
 // Input names that ask for an access credential, which OpenAI's directory
@@ -176,12 +180,14 @@ function credentialInputs(node: unknown, at: string, found: string[]) {
     'anyOf',
     'oneOf',
     'additionalProperties',
-  ])
+  ]) {
     credentialInputs(schema[key], at, found);
+  }
   for (const [key, value] of Object.entries(
     (schema.$defs ?? {}) as Record<string, unknown>
-  ))
+  )) {
     credentialInputs(value, `${at}#${key}`, found);
+  }
 }
 
 test('no directory tool asks for a credential as input', async () => {
@@ -189,8 +195,9 @@ test('no directory tool asks for a credential as input', async () => {
   const { tools } = await client.listTools();
   await client.close();
   const found: string[] = [];
-  for (const tool of tools)
+  for (const tool of tools) {
     credentialInputs(tool.inputSchema, tool.name, found);
+  }
   assert.deepEqual(
     found,
     [],
@@ -218,19 +225,21 @@ test('directory tools that take a request body name the API they call', async ()
     (tool) => 'body' in ((tool.inputSchema.properties ?? {}) as object)
   );
   assert.ok(withBody.some((tool) => tool.name === 'create-pod'));
-  for (const tool of withBody)
+  for (const tool of withBody) {
     assert.ok(
       tool.description?.endsWith(DIRECTORY_API_REFERENCE),
       `${tool.name} does not reference the API`
     );
+  }
   // The reference starts a new sentence, even after a description that
   // has no closing period (create-delegation).
-  for (const tool of withBody)
+  for (const tool of withBody) {
     assert.match(
       tool.description!,
       /[.!?] Calls the Runpod REST API v2: /,
       `${tool.name} runs into the API reference`
     );
+  }
   const listPods = tools.find((tool) => tool.name === 'list-pods');
   assert.ok(!listPods?.description?.includes(DIRECTORY_API_REFERENCE));
 });
@@ -243,8 +252,9 @@ test('no directory schema shows a credential as an example', async () => {
   const walk = (node: unknown, at: string) => {
     if (!node || typeof node !== 'object') return;
     for (const [key, value] of Object.entries(node)) {
-      if (key === 'examples' && CREDENTIAL_INPUT.test(JSON.stringify(value)))
+      if (key === 'examples' && CREDENTIAL_INPUT.test(JSON.stringify(value))) {
         found.push(at);
+      }
       walk(value, `${at}.${key}`);
     }
   };
@@ -266,7 +276,7 @@ test('directory profile refuses an omitted input', async () => {
         endpointUrl: 'https://s3.test',
       },
     },
-  })) as { isError?: boolean; content: Array<{ text: string }> };
+  })) as { isError?: boolean; content: { text: string }[] };
   await client.close();
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /s3Config/);
@@ -279,7 +289,7 @@ test('directory profile refuses an omitted nested input, also in a JSON-string b
     const result = (await client.callTool({
       name: 'exec-pod',
       arguments: { id: 'p1', body: sent },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
+    })) as { isError?: boolean; content: { text: string }[] };
     await client.close();
     assert.equal(result.isError, true, typeof sent);
     assert.match(result.content[0].text, /body\.env/, typeof sent);
@@ -312,7 +322,7 @@ test('directory profile refuses calls to tools it does not list', async () => {
     const result = (await client.callTool({
       name,
       arguments: { body: { name: 'x', value: 'y' } },
-    })) as { isError?: boolean; content: Array<{ text: string }> };
+    })) as { isError?: boolean; content: { text: string }[] };
     assert.equal(result.isError, true, `${name} ran on the directory profile`);
   }
   await client.close();
@@ -330,8 +340,9 @@ test('directory descriptions say what a tool does, name no other tool, and give 
     if (directive) offenders.push(`${tool.name}: "${directive[0]}"`);
     for (const other of names) {
       if (other === tool.name) continue;
-      if (new RegExp(`(^|[^a-z-])${other}([^a-z-]|$)`).test(text))
+      if (new RegExp(`(^|[^a-z-])${other}([^a-z-]|$)`).test(text)) {
         offenders.push(`${tool.name}: names ${other}`);
+      }
     }
   }
   assert.deepEqual(offenders, []);
@@ -386,8 +397,9 @@ test('default profile keeps its tools and guards REST fallback credentials', asy
     'create-secret',
     'update-secret',
     'create-registry',
-  ])
+  ]) {
     assert.ok(names.has(kept), `${kept} missing from the default profile`);
+  }
   assert.ok(resources.length > 0);
   for (const tool of [...curatedTools, ...generatedTools]) {
     if (!tool.directoryDescription) continue;
@@ -522,7 +534,7 @@ function stubRunpod(
     catalog,
   };
   const real = globalThis.fetch;
-  globalThis.fetch = (async (input: Parameters<Fetch>[0]) => {
+  globalThis.fetch = async (input: Parameters<Fetch>[0]) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.includes('graphql')) {
       state.catalogCalls += 1;
@@ -540,7 +552,7 @@ function stubRunpod(
     }
     state.submitted.push(url);
     return Response.json({ id: 'job-1', status: 'IN_QUEUE' });
-  }) as Fetch;
+  };
   resetPublicEndpointCache(catalogWaitMs);
   t.after(() => {
     globalThis.fetch = real;

@@ -317,8 +317,7 @@ async function diagnoseQueuedJob(
     if (error !== undefined || !data) return null;
     const summary = (data as { summary?: WorkerSummary }).summary;
     const workers =
-      (data as { workers?: Array<{ id: string; status?: string }> }).workers ??
-      [];
+      (data as { workers?: { id: string; status?: string }[] }).workers ?? [];
     if (!summary) return null;
 
     if ((summary.unhealthy ?? 0) > 0) {
@@ -475,7 +474,7 @@ export const runEndpoint: CuratedTool = {
       return ok(
         await ctx.runtime(endpointId as string, '/run', {
           method: 'POST',
-          body: body as Record<string, unknown>,
+          body,
         })
       );
     }),
@@ -506,11 +505,11 @@ export const runsyncEndpoint: CuratedTool = {
   directoryDescription: `Submit a synchronous job to a Serverless endpoint and wait up to ${HTTP_LONG_POLL_BUDGET_MS} ms for the result. If the job outlives the wait, the response carries the job ID and its current status (IN_QUEUE or IN_PROGRESS). Maximum payload 20 MB; results expire 1 minute after completion. Runpod's hosted image, video and audio models are not available here.`,
   holdsResponse: true,
   annotations: write,
-  description:
-    'Submit a synchronous job to a Serverless endpoint and wait for the result. Best for fast tasks: if the job outlives the wait, the response returns a job ID and a non-terminal status (IN_QUEUE or IN_PROGRESS) to poll with get-job-status. Max payload 20 MB; results expire after 1 minute. The wait parameter extends the server-side wait' +
-    (HOSTED
+  description: `Submit a synchronous job to a Serverless endpoint and wait for the result. Best for fast tasks: if the job outlives the wait, the response returns a job ID and a non-terminal status (IN_QUEUE or IN_PROGRESS) to poll with get-job-status. Max payload 20 MB; results expire after 1 minute. The wait parameter extends the server-side wait${
+    HOSTED
       ? ` — this server runs behind a 60-second gateway deadline, so waits clamp to ${HTTP_LONG_POLL_BUDGET_MS} ms, which is also the effective default. For longer jobs use run-endpoint + get-job-status.`
-      : ' to up to 5 minutes (300000 ms); it defaults to 90000 (90 seconds).'),
+      : ' to up to 5 minutes (300000 ms); it defaults to 90000 (90 seconds).'
+  }`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -555,7 +554,7 @@ export const runsyncEndpoint: CuratedTool = {
       return ok(
         await ctx.runtime(endpointId as string, `/runsync${waitQuery}`, {
           method: 'POST',
-          body: body as Record<string, unknown>,
+          body,
           // The client deadline must outlast the wait the server was asked to
           // hold, or we abort the reply we are waiting for.
           timeoutMs:
@@ -572,10 +571,9 @@ export const getJobStatus: CuratedTool = {
   directoryDescription: `Get the status of a Serverless job, and its output once it completes. Statuses: IN_QUEUE, IN_PROGRESS, COMPLETED, FAILED, CANCELLED, TIMED_OUT. With wait (milliseconds, up to ${HTTP_LONG_POLL_BUDGET_MS}) the server polls until the job reaches a final status or the wait runs out, in which case it returns the latest status with pollingTimedOut: true; without wait it returns the current status at once. An IN_QUEUE result includes a workerHealth summary of the endpoint's workers.`,
   holdsResponse: true,
   annotations: readOnly,
-  description:
-    'Check the status of a Serverless job. Returns the current status and output when complete. Job statuses: IN_QUEUE, IN_PROGRESS, COMPLETED, FAILED, CANCELLED, TIMED_OUT. Pass `wait` (milliseconds, up to ' +
-    STATUS_WAIT_MAX_MS +
-    ') to BLOCK server-side, polling until the job reaches a terminal status or the budget expires — use it to ride out a cold start (a first job on a fresh worker pulls the image and loads the model, commonly 1–5+ minutes) in a single call instead of returning on the first IN_QUEUE and tight-looping the tool. Without `wait` it returns the current status immediately (a single check). If the budget expires before a terminal status, it returns the latest non-terminal status with pollingTimedOut:true — call again (with `wait`) to keep blocking. IMPORTANT: a job stuck IN_QUEUE does not necessarily mean a capacity shortage — a worker may have spun up and crash-looped. When the job is IN_QUEUE this tool attaches a workerHealth summary and a hint. To dig deeper call list-endpoint-workers, then read stream-worker-logs regardless of the status a worker reports: a container failing to start loops while its worker still shows RUNNING or THROTTLED and unhealthy stays 0, so UNHEALTHY is one symptom of a crash loop and not a test for it. The logs are the authority.',
+  description: `Check the status of a Serverless job. Returns the current status and output when complete. Job statuses: IN_QUEUE, IN_PROGRESS, COMPLETED, FAILED, CANCELLED, TIMED_OUT. Pass \`wait\` (milliseconds, up to ${
+    STATUS_WAIT_MAX_MS
+  }) to BLOCK server-side, polling until the job reaches a terminal status or the budget expires — use it to ride out a cold start (a first job on a fresh worker pulls the image and loads the model, commonly 1–5+ minutes) in a single call instead of returning on the first IN_QUEUE and tight-looping the tool. Without \`wait\` it returns the current status immediately (a single check). If the budget expires before a terminal status, it returns the latest non-terminal status with pollingTimedOut:true — call again (with \`wait\`) to keep blocking. IMPORTANT: a job stuck IN_QUEUE does not necessarily mean a capacity shortage — a worker may have spun up and crash-looped. When the job is IN_QUEUE this tool attaches a workerHealth summary and a hint. To dig deeper call list-endpoint-workers, then read stream-worker-logs regardless of the status a worker reports: a container failing to start loops while its worker still shows RUNNING or THROTTLED and unhealthy stays 0, so UNHEALTHY is one symptom of a crash loop and not a test for it. The logs are the authority.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -620,7 +618,7 @@ export const getJobStatus: CuratedTool = {
         const diagnosis = await diagnoseQueuedJob(ctx, endpointId);
         if (diagnosis) {
           return ok({
-            ...(result as Record<string, unknown>),
+            ...result,
             workerHealth: diagnosis.workerHealth,
             ...(diagnosis.hint ? { hint: diagnosis.hint } : {}),
           });

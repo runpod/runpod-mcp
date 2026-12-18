@@ -19,7 +19,7 @@ interface Example {
 function requestBodyExamples(): Example[] {
   const spec = parse(readFileSync(SPEC_PATH, 'utf8'));
   const examples: Example[] = [];
-  for (const item of Object.values(spec.paths) as Record<string, unknown>[]) {
+  for (const item of Object.values<Record<string, unknown>>(spec.paths)) {
     for (const op of Object.values(item)) {
       if (!op || typeof op !== 'object' || !('operationId' in op)) continue;
       const { operationId, requestBody } = op as {
@@ -28,12 +28,14 @@ function requestBodyExamples(): Example[] {
       };
       const media = requestBody?.content?.['application/json'];
       if (!media) continue;
-      if ('example' in media)
+      if ('example' in media) {
         examples.push({ operationId, name: 'example', value: media.example });
+      }
       for (const [name, entry] of Object.entries(
         (media.examples ?? {}) as Record<string, { value?: unknown }>
-      ))
+      )) {
         examples.push({ operationId, name, value: entry.value });
+      }
     }
   }
   return examples;
@@ -43,8 +45,9 @@ function argsFor(operationId: string, body: unknown) {
   const tool = generatedTools.find((t) => t.operationId === operationId);
   if (!tool) return undefined;
   const args: Record<string, unknown> = { body };
-  for (const param of tool.params)
+  for (const param of tool.params) {
     if (param.location === 'path') args[param.name] = 'example-id';
+  }
   return { tool, args };
 }
 
@@ -62,10 +65,11 @@ test('every spec request-body example passes full-schema validation', () => {
     const call = argsFor(example.operationId, example.value);
     if (!call) continue; // operation excluded from the tool surface
     const violations = schemaViolations(call.tool.inputSchema, call.args);
-    if (violations.length)
+    if (violations.length) {
       failures.push(
         `${call.tool.name} [${example.name}]: ${JSON.stringify(violations)}`
       );
+    }
   }
   assert.deepEqual(failures, []);
 });

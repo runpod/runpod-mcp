@@ -33,7 +33,7 @@ async function withFormat<T>(
         name: 'list-guides',
         arguments: args,
       });
-      return (result.content as Array<{ text: string }>)[0].text;
+      return (result.content as { text: string }[])[0].text;
     });
   } finally {
     await Promise.all([client.close(), server.close()]);

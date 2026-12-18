@@ -2,7 +2,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-
 import { handleMcpRequest, parseTraceIdHeader } from '#src/http';
 import { createToolContext } from '#src/specgen/context';
 
@@ -109,7 +108,7 @@ async function withRecordedFetch(
 ): Promise<void> {
   const original = globalThis.fetch;
   const seen: Seen[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init);
     seen.push({ url: request.url, traceId: request.headers.get('x-trace-id') });
     const isGraphql = request.url.endsWith('/graphql');
@@ -117,7 +116,7 @@ async function withRecordedFetch(
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     });
-  }) as typeof fetch;
+  };
   try {
     await run(seen);
   } finally {

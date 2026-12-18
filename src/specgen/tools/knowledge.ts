@@ -39,11 +39,12 @@ for (const id of hiddenRules) {
     !knowledge.concepts.some((concept) =>
       concept.rules.some((rule) => rule.id === id)
     )
-  )
+  ) {
     console.warn('knowledge_hidden_rule_unknown', {
       id,
       plugin_version: knowledge.version,
     });
+  }
 }
 /** Rule ids with the hidden ones left out, for the places a rule is cited. */
 const visibleRuleIds = (ids: string[]) =>
@@ -59,8 +60,9 @@ const STOPWORDS = new Set(
 /** Drop a simple English plural, so "pods" matches "pod" and "policies" "policy". */
 const singular = (word: string) => {
   if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
-  if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss'))
+  if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) {
     return word.slice(0, -1);
+  }
   return word;
 };
 
@@ -138,14 +140,15 @@ function linkedGuides(conceptId: string) {
     const guide = byId.get(link.from);
     if (!guide) continue;
     const rules = link.rules && visibleRuleIds(link.rules);
-    if (guide.kind === 'golden-path')
+    if (guide.kind === 'golden-path') {
       examples.push({ id: guide.id, title: guide.title, mcp: guide.mcp });
-    else
+    } else {
       docs.push({
         id: guide.id,
         title: guide.title,
         ...(rules?.length ? { rules } : {}),
       });
+    }
   }
   return { examples, docs };
 }
@@ -154,8 +157,9 @@ function linkedGuides(conceptId: string) {
 const conceptIndex = new Map<string, Concept>();
 for (const concept of concepts) {
   for (const key of [concept.id, concept.name, ...concept.aliases]) {
-    if (!conceptIndex.has(key.toLowerCase()))
+    if (!conceptIndex.has(key.toLowerCase())) {
       conceptIndex.set(key.toLowerCase(), concept);
+    }
   }
 }
 /** The same keys, lower-cased with plurals dropped: "Instant Clusters" -> "instant cluster". */
@@ -168,8 +172,9 @@ const conceptKey = (text: string) =>
     .join(' ');
 const conceptKeyIndex = new Map<string, Concept>();
 for (const [key, concept] of conceptIndex) {
-  if (!conceptKeyIndex.has(conceptKey(key)))
+  if (!conceptKeyIndex.has(conceptKey(key))) {
     conceptKeyIndex.set(conceptKey(key), concept);
+  }
 }
 
 /**

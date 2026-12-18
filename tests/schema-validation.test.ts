@@ -231,7 +231,7 @@ async function callTool(
       requests,
       logs: logs.filter((line) => line.startsWith('schema_violation')),
       isError: result.isError,
-      payload: JSON.parse((result.content as Array<{ text: string }>)[0].text),
+      payload: JSON.parse((result.content as { text: string }[])[0].text),
     };
   } finally {
     globalThis.fetch = original;

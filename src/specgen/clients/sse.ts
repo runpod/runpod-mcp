@@ -1,4 +1,5 @@
 import { iterateLogEvents, type LogEntry } from '@runpod/typescript-api-sdk';
+
 export type { LogEntry } from '@runpod/typescript-api-sdk';
 
 // Bounded SSE reader for the v2 log endpoints (GET /v2/pods/{id}/logs and
@@ -163,8 +164,9 @@ export async function collectLogSnapshot(
   params: LogSnapshotParams
 ): Promise<LogSnapshot> {
   const qs = new URLSearchParams();
-  if (params.source && params.source !== 'both')
+  if (params.source && params.source !== 'both') {
     qs.append('source', params.source);
+  }
   if (params.tail !== undefined) qs.append('tail', String(params.tail));
   if (params.since) qs.append('since', params.since);
   const query = qs.toString() ? `?${qs}` : '';
@@ -210,7 +212,7 @@ function clipEntry(entry: LogEntry): { entry: LogEntry; clipped: boolean } {
       clipped = true;
     }
   }
-  return { entry: out as LogEntry, clipped };
+  return { entry: out, clipped };
 }
 
 // Clip one entry until a snapshot holding only it fits maxBytes: longest text field first, then non-text fields, then `ts` as a last resort.
@@ -230,17 +232,17 @@ function fitEntry(entry: LogEntry, maxBytes: number): LogEntry {
   };
   const out: Record<string, unknown> = { ...entry };
   const clipField = (key: string, text: string) => {
-    out[key] = clipToFit(text, (t) => ({ ...out, [key]: t }) as LogEntry);
+    out[key] = clipToFit(text, (t) => ({ ...out, [key]: t }));
   };
   // Any text field but `ts`, which the agent needs to resume.
   const textKeys = Object.keys(out)
     .filter((key) => key !== 'ts' && typeof out[key] === 'string')
     .sort((a, b) => (out[b] as string).length - (out[a] as string).length);
   for (const key of textKeys) {
-    if (size(out as LogEntry) <= maxBytes) break;
+    if (size(out) <= maxBytes) break;
     clipField(key, (entry as Record<string, unknown>)[key] as string);
   }
-  if (size(out as LogEntry) <= maxBytes) return out as LogEntry;
+  if (size(out) <= maxBytes) return out;
   // clipText only clips strings, so a non-text field gets a placeholder instead, largest first.
   const nonTextKeys = Object.keys(out)
     .filter((key) => key !== 'ts' && typeof out[key] !== 'string')
@@ -248,22 +250,22 @@ function fitEntry(entry: LogEntry, maxBytes: number): LogEntry {
       (a, b) => JSON.stringify(out[b]).length - JSON.stringify(out[a]).length
     );
   for (const key of nonTextKeys) {
-    if (size(out as LogEntry) <= maxBytes) break;
+    if (size(out) <= maxBytes) break;
     const chars = JSON.stringify(out[key]).length;
     out[key] = `[clipped non-text field, ${chars} chars]`;
   }
-  if (size(out as LogEntry) <= maxBytes) return out as LogEntry;
+  if (size(out) <= maxBytes) return out;
   if (typeof out.ts === 'string') clipField('ts', out.ts);
-  if (size(out as LogEntry) <= maxBytes) return out as LogEntry;
+  if (size(out) <= maxBytes) return out;
   // An oversized field *name* can't be shrunk by clipping its value; drop every field but the original ts.
   const originalTs = (entry as Record<string, unknown>).ts;
-  if (typeof originalTs !== 'string') return {} as LogEntry;
+  if (typeof originalTs !== 'string') return {};
   return {
     ts:
-      size({ ts: originalTs } as LogEntry) <= maxBytes
+      size({ ts: originalTs }) <= maxBytes
         ? originalTs
-        : clipToFit(originalTs, (t) => ({ ts: t }) as LogEntry),
-  } as LogEntry;
+        : clipToFit(originalTs, (t) => ({ ts: t })),
+  };
 }
 
 const entryTs = (entry: LogEntry | undefined) =>
@@ -295,7 +297,7 @@ export function fitSnapshot(
   const whole = snapshot(entries.length, cut);
   if (entries.length === 0 || serializedLength(whole) <= maxBytes) return whole;
   if (serializedLength(snapshot(1, true)) > maxBytes) {
-    entries[0] = fitEntry(items[0]!, maxBytes);
+    entries[0] = fitEntry(items[0], maxBytes);
     if (entries.length === 1) return snapshot(1, true);
   }
   let lo = 1;
