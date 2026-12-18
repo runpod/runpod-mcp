@@ -20,6 +20,22 @@ ALP (Agent Learning Protocol) tools — `report_feedback` / `save_to_journal` / 
 
 To develop against a non-production API, pair the runtime override with the matching spec: pull it in runpod/js-sdk (`SPEC_URL=... pnpm spec:pull`), then run `RUNPOD_SPEC_PATH=<that file> pnpm generate` here (see `specgen/README.md`).
 
+## Tool groups
+
+Some MCP clients have a limit on the number of tools a model can use. Select a group to give the client a smaller list. Each operation keeps its own tool name and approval.
+
+| Group | Includes |
+| --- | --- |
+| `pods` | Pod management, commands, logs, and compute availability |
+| `serverless` | Endpoint management, jobs, workers, logs, and compute availability |
+| `storage` | Network volumes and global volumes |
+
+For an HTTP server that supports tool groups, add `/toolsets/<group>` to the server URL. For example, use `https://mcp.runpod.io/toolsets/pods` for Pods. Use one group per URL.
+
+For stdio, set `RUNPOD_MCP_TOOLSETS` in the server's environment. Separate group names with commas. For example, set it to `pods,storage`. Omit the variable to use the full list.
+
+Each group includes `describe-tool` for its tool schemas. The server rejects calls to operations outside the selected groups. Your Runpod credentials still control what you can do on your account.
+
 ## Hiding a concept rule
 
 `lookup-concept` and `search-concepts` serve the concept rules of the `@runpod/plugin-knowledge` version that `package.json` pins exactly. Each release checks that this version was published with npm provenance built in `runpod/runpod-plugins-official` (`pnpm knowledge:provenance`). A rule is withdrawn by deleting it in a patch release of that package, which reaches users with the next `@runpod/mcp-server` release. Until then the hosted server can hide it: set `KNOWLEDGE_HIDDEN_RULES` to the rule ids, comma-separated, as the `id` field of `search-concepts` shows them. The server reads the variable once at startup and leaves those rules out of `search-concepts` and `lookup-concept`, including every place a rule id is cited: a rule's `see`, a step's `rules`, a doc's `rules` and `linked_rules`. An id the pinned bundle does not hold is logged at startup as `knowledge_hidden_rule_unknown`: a typo, or a rule that a later release already deleted. Set it on the hosted server only; local installs get the withdrawal from the release. A disputed rule is not hidden: it is served with `conflict: true`.

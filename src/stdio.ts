@@ -4,6 +4,7 @@ import { createSpecgenServer } from './specgen/server.js';
 import { createToolContext } from './specgen/context.js';
 import { hostedSearch } from './search/knowledge.js';
 import { hostedMcpBase } from './_shared/hosts.js';
+import { parseToolsets } from './specgen/toolsets.js';
 
 // search-docs goes through the hosted server, which holds the knowledge
 // index's service key (src/search/knowledge.ts).
@@ -28,7 +29,10 @@ async function main(apiKey: string): Promise<void> {
       tracking: { transport: 'stdio', serverVersion: SERVER_VERSION },
     }),
     SERVER_VERSION,
-    { search: hostedSearch(SEARCH_URL) }
+    {
+      search: hostedSearch(SEARCH_URL),
+      toolsets: parseToolsets(process.env.RUNPOD_MCP_TOOLSETS),
+    }
   );
   await server.connect(new StdioServerTransport());
 }

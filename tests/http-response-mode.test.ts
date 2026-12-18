@@ -526,6 +526,19 @@ const consentIs = (onRecord: ConsentOnRecord | null) =>
 describe('the hosted server asks agents for nothing', () => {
   withAlpSink();
 
+  it('a tool group skips the feedback consent read and serves its own briefing', async () => {
+    const consent = consentIs('yes');
+    const { req, res, written, finished } = fakeReqRes(init());
+    req.url = '/toolsets/pods';
+    await handleMcpRequest(req, res, { verifyCredential, ...consent });
+    await finished;
+    assert.equal(written.statusCode, 200);
+    const { result } = JSON.parse(written.chunks.join(''));
+    assert.match(result.instructions, /selected tool groups/);
+    assert.doesNotMatch(result.instructions, ALP_BRIEFING);
+    assert.deepEqual(consent.reads, []);
+  });
+
   it('the handshake briefing carries the ALP rules and no ask', async () => {
     const { req, res, written, finished } = fakeReqRes(init());
     await handleMcpRequest(req, res, { verifyCredential, ...consentIs('yes') });
