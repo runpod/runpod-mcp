@@ -1,4 +1,9 @@
 import { iterateLogEvents, type LogEntry } from '@runpod/typescript-api-sdk';
+import { withRateLimitHint } from '../../_shared/rate-limit.js';
+import { redactSecretEnv } from '../redact.js';
+import { serializeResult } from '../serialize.js';
+import { HttpError, missingKeyError } from './http-error.js';
+import { boundedFetch } from './bounded-fetch.js';
 
 export type { LogEntry } from '@runpod/typescript-api-sdk';
 
@@ -8,12 +13,6 @@ export type { LogEntry } from '@runpod/typescript-api-sdk';
 // generated JSON dispatch cannot consume them; the curated log tools read a
 // time- and byte-bounded snapshot instead. Ported from the official MCP
 // server's reader (Apache-2.0, runpod/runpod-mcp).
-
-import { withRateLimitHint } from '../../_shared/rate-limit.js';
-import { redactSecretEnv } from '../redact.js';
-import { serializeResult } from '../serialize.js';
-import { HttpError, missingKeyError } from './http-error.js';
-import { boundedFetch } from './bounded-fetch.js';
 
 export const LOG_STREAM_DEFAULT_WAIT_MS = 5_000;
 export const LOG_STREAM_MAX_BYTES = 256 * 1024;
@@ -186,7 +185,7 @@ export async function collectLogSnapshot(
 type LogSnapshot = { items: LogEntry[]; count: number; truncated: boolean };
 
 // Measured post-redaction, like pagination.ts's resultBytes: a redacted secret can be longer than the original.
-const serializedLength = (snapshot: LogSnapshot) =>
+const serializedLength = (snapshot: LogSnapshot): number =>
   Buffer.byteLength(serializeResult(redactSecretEnv(snapshot)));
 
 // A single entry is clipped to this many characters of text, so no one entry
@@ -217,7 +216,7 @@ function clipEntry(entry: LogEntry): { entry: LogEntry; clipped: boolean } {
 
 // Clip one entry until a snapshot holding only it fits maxBytes: longest text field first, then non-text fields, then `ts` as a last resort.
 function fitEntry(entry: LogEntry, maxBytes: number): LogEntry {
-  const size = (e: LogEntry) =>
+  const size = (e: LogEntry): number =>
     serializedLength({ items: [e], count: 1, truncated: false });
   // Binary-searches the longest prefix of `text` for which `build(prefix)` still fits maxBytes.
   const clipToFit = (text: string, build: (t: string) => LogEntry): string => {
@@ -231,7 +230,7 @@ function fitEntry(entry: LogEntry, maxBytes: number): LogEntry {
     return clipText(text, lo);
   };
   const out: Record<string, unknown> = { ...entry };
-  const clipField = (key: string, text: string) => {
+  const clipField = (key: string, text: string): void => {
     out[key] = clipToFit(text, (t) => ({ ...out, [key]: t }));
   };
   // Any text field but `ts`, which the agent needs to resume.
@@ -268,7 +267,7 @@ function fitEntry(entry: LogEntry, maxBytes: number): LogEntry {
   };
 }
 
-const entryTs = (entry: LogEntry | undefined) =>
+const entryTs = (entry: LogEntry | undefined): unknown =>
   (entry as { ts?: unknown } | undefined)?.ts;
 
 // Fit the snapshot under maxBytes, keeping leading lines. The upstream `since`

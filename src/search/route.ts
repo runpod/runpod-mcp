@@ -22,7 +22,7 @@ export async function handleSearch(
   res: ServerResponse,
   opts: SearchRouteOptions = {}
 ): Promise<void> {
-  const send = (code: number, body: unknown) => {
+  const send = (code: number, body: unknown): void => {
     res.writeHead(code, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };

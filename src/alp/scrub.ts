@@ -82,7 +82,12 @@ const COOKIE_HEADER =
 
 export function redactHeaderValues(text: string): ScrubResult {
   let redactions = 0;
-  const replace = (match: string, name: string, sep: string, value: string) => {
+  const replace = (
+    match: string,
+    name: string,
+    sep: string,
+    value: string
+  ): string => {
     // Stage A may already have replaced the value; keep its marker.
     if (MARKER.test(value)) return match;
     redactions++;

@@ -19,7 +19,7 @@
     "build": "pnpm clean && tsup --tsconfig tsconfig.build.json",
     "build:watch": "pnpm clean && tsup --watch --tsconfig tsconfig.build.json",
     "clean": "rm -rf dist *.tsbuildinfo",
-    "lint": "eslint .",
+    "lint": "eslint . --max-warnings 0",
     "type-check": "tsc -p tsconfig.json",
     "test": "node --import tsx --test tests/*.test.ts",
     "prettier-check": "prettier --check \"./**/*.ts*\"",

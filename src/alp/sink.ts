@@ -97,7 +97,11 @@ const CONSENT_DECLINED_NOTE =
 
 /** What the ingest answers, and a write tool says, when consent stops a
  *  write: the question while the account has no answer, the refusal on a no. */
-export function consentRefusal(consent: 'unanswered' | 'no') {
+export function consentRefusal(
+  consent: 'unanswered' | 'no'
+):
+  | { recorded: false; consent: 'no'; note: string }
+  | { recorded: false; consent: 'unanswered'; question: string; note: string } {
   return consent === 'no'
     ? { recorded: false, consent, note: CONSENT_DECLINED_NOTE }
     : {

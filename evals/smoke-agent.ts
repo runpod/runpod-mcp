@@ -38,6 +38,17 @@ writeFileSync(
 );
 
 type Task = { id: string; prompt: string; tool: string };
+
+// The fields of the agent's stream-json events the smoke reads.
+interface StreamEvent {
+  type?: string;
+  subtype?: string;
+  is_error?: boolean;
+  result?: string;
+  message?: {
+    content?: { type?: string; name?: string; is_error?: boolean }[];
+  };
+}
 const tasks: Task[] = [
   {
     id: 'gpu-price',
@@ -103,9 +114,9 @@ function runTask(
       let answer = '';
       let runFailed = false;
       for (const line of buf.split('\n')) {
-        let ev: any;
+        let ev: StreamEvent;
         try {
-          ev = JSON.parse(line);
+          ev = JSON.parse(line) as StreamEvent;
         } catch {
           continue;
         }

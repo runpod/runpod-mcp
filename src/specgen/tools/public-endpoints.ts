@@ -123,7 +123,7 @@ export function resetPublicEndpointCache(
 async function nonTextEndpointIds(
   ctx: ToolContext
 ): Promise<{ ids: Set<string> | undefined; fresh: boolean }> {
-  const isFresh = () =>
+  const isFresh = (): boolean =>
     nonTextCache !== undefined &&
     Date.now() - nonTextCache.fetchedAt < NON_TEXT_CACHE_TTL_MS;
   if (isFresh()) return { ids: nonTextCache?.ids, fresh: true };

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   getJobStatus,
   runsyncEndpoint,
@@ -7,7 +9,8 @@ import {
   HOSTED,
 } from '#src/specgen/tools/jobs';
 import { buildHubEnv, deployHubRepo } from '#src/specgen/tools/hub';
-import type { ToolContext } from '#src/specgen/context';
+import { createSpecgenServer } from '#src/specgen/server';
+import { createToolContext, type ToolContext } from '#src/specgen/context';
 
 test('malformed waits fail before either job tool calls an API', async () => {
   let calls = 0;
@@ -198,11 +201,6 @@ test('Hub deployment refuses empty required defaults before any creation', async
 // with a hint to re-verify an id that was never sent. Same gate, same
 // wording, now in front of every curated handler — read from each tool's own
 // inputSchema, so a new curated tool is covered the moment it declares one.
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createSpecgenServer } from '#src/specgen/server';
-import { createToolContext } from '#src/specgen/context';
-
 async function connectServer(alp?: { ingestUrl: string }) {
   const server = createSpecgenServer(
     createToolContext({ apiKey: 'rpa_test' }),

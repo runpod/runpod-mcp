@@ -243,7 +243,10 @@ function pagedList(
   // ours comes after the rows, as in every other list.
   const rest = { ...body };
   delete rest.pagination;
-  const build = (page: unknown[], pagination: Pagination) => ({
+  const build = (
+    page: unknown[],
+    pagination: Pagination
+  ): Record<string, unknown> => ({
     ...rest,
     [list.rows]: page,
     pagination,

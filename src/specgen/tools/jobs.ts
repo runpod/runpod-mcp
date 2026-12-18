@@ -107,7 +107,7 @@ async function pollUntilTerminal(deps: {
   onReply?: (reply: Record<string, unknown>) => void;
 }): Promise<Record<string, unknown>> {
   const startedAt = Date.now();
-  const elapsed = () => Date.now() - startedAt;
+  const elapsed = (): number => Date.now() - startedAt;
   let result: Record<string, unknown> = {};
   let consecutiveErrors = 0;
   let lastError: string | undefined;
@@ -290,7 +290,10 @@ async function diagnoseQueuedJob(
   if (cached && cached.expiresAt > Date.now()) return cached.value;
   diagnosisCache.delete(endpointId);
 
-  const remember = (value: { workerHealth: WorkerSummary; hint: string }) => {
+  const remember = (value: {
+    workerHealth: WorkerSummary;
+    hint: string;
+  }): { workerHealth: WorkerSummary; hint: string } => {
     if (diagnosisCache.size >= MAX_DIAGNOSIS_ENTRIES) {
       const oldest = diagnosisCache.keys().next().value;
       if (oldest !== undefined) diagnosisCache.delete(oldest);
@@ -599,7 +602,9 @@ export const getJobStatus: CuratedTool = {
       if (waitError) return badRequest(waitError);
       const endpointId = args.endpointId as string;
       const jobId = args.jobId as string;
-      const fetchStatus = (timeoutMs?: number) =>
+      const fetchStatus = (
+        timeoutMs?: number
+      ): Promise<Record<string, unknown>> =>
         ctx.runtime(endpointId, `/status/${jobId}`, {
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         }) as Promise<Record<string, unknown>>;
