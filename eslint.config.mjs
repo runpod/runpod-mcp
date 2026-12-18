@@ -2,6 +2,8 @@ import node from '@runpod/eslint-config/node';
 import { defineConfig, globalIgnores } from 'eslint/config';
 
 // Where this repo differs from the shared config, each with its reason.
+// `pnpm lint` fails on warnings, so a warn-level rule is a soft signal in
+// the editor and a hard one in CI.
 export default defineConfig([
   // Generator output: fix the generator, not the file.
   globalIgnores(['src/specgen/generated/']),
@@ -65,6 +67,13 @@ export default defineConfig([
     // tsup and ESLint load their config from the default export.
     files: ['**/*.config.{ts,js,mjs}'],
     rules: { 'import/no-default-export': 'off' },
+  },
+  {
+    // A return type on a test helper or a smoke script documents nothing.
+    // The rule stays on for src/ and the generator, whose functions are the
+    // package's surface.
+    files: ['tests/**', 'scripts/**', 'evals/**'],
+    rules: { '@typescript-eslint/explicit-function-return-type': 'off' },
   },
   {
     // Rules the shared config enables that the code did not meet when the
