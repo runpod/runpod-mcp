@@ -28,7 +28,7 @@ export const PAGE_BUDGET_BYTES = 24_000;
 // page size (the small catalogs return whole by default); the rest use 20.
 export const listPaginationProperties = (
   defaultLimit: number = DEFAULT_LIST_LIMIT
-) => ({
+): Record<string, unknown> => ({
   limit: {
     type: 'integer',
     minimum: 1,
@@ -170,7 +170,7 @@ function readCursor(
     const position = JSON.parse(
       maskCursorBytes(Buffer.from(body, 'base64url')).toString('utf8')
     ) as Position;
-    const count = (n: unknown) =>
+    const count = (n: unknown): boolean =>
       n === undefined || (Number.isInteger(n) && (n as number) >= 0);
     return position?.q === fingerprint(tool, args) &&
       count(position.o) &&
@@ -278,7 +278,7 @@ export function pageInMemory<T>(
     start,
     start + clampListLimit(args.limit, defaultLimit)
   );
-  const pageOf = (page: T[]) => {
+  const pageOf = (page: T[]): Record<string, unknown> => {
     const end = start + page.length;
     return build(
       page,
@@ -354,7 +354,7 @@ export function pageFromApi<T>(
   // Only a re-read API page (skip > 0) can have shifted under the cursor.
   const changed = skip > 0 && changedBefore(rows, skip, request.mark);
   const candidate = rows.slice(skip, skip + limit);
-  const pageOf = (page: T[]) => {
+  const pageOf = (page: T[]): Record<string, unknown> => {
     const used = skip + page.length;
     const next: Position | null =
       used < rows.length

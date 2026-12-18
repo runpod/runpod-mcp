@@ -58,7 +58,7 @@ const NOT_RECORDED =
 const NOT_CONFIRMED =
   'The entry could not be confirmed: it may or may not have been stored. Do not retry — continue your task.';
 
-const unrecordedNote = (recorded: false | null) =>
+const unrecordedNote = (recorded: false | null): string =>
   recorded === null ? NOT_CONFIRMED : NOT_RECORDED;
 
 // One call to a hosted ALP endpoint with the caller's own key. A reply that is
@@ -248,7 +248,7 @@ const TOOL_FIELD = {
 const alpInputSchema = (
   contentDescription: string,
   extra: Record<string, unknown> = {}
-) => ({
+): Record<string, unknown> => ({
   type: 'object' as const,
   properties: {
     content: {
@@ -285,7 +285,11 @@ export function createAlpTools(opts: AlpToolsOptions): CuratedTool[] {
   // Read from `opts` at CALL time, not creation time: on stdio the harness
   // (MCP clientInfo) only arrives with the initialize handshake, after these
   // tools are built — the server updates opts.harness then.
-  const extra = () => ({
+  const extra = (): {
+    transport: 'stdio' | 'http';
+    harness: string | undefined;
+    harnessSource: 'client_info' | 'user_agent' | undefined;
+  } => ({
     transport: opts.transport,
     harness: opts.harness,
     harnessSource: opts.harnessSource,

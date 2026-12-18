@@ -6,6 +6,7 @@
 // Credential-free: served by the public GraphQL endpoint.
 
 import type { ToolContext } from '../context.js';
+import type { ToolResult } from '../dispatch.js';
 import type { CuratedTool } from '../types.js';
 import {
   cursorError,
@@ -51,8 +52,14 @@ const stockPriority: Record<string, number> = { High: 3, Medium: 2, Low: 1 };
 // 0.35 against a 0.59 Secure price), so the pod is billed above the quote.
 // These per-cloud fields are each cloud's on-demand price for one GPU, null
 // when that cloud does not offer the GPU.
-function perCloudPrices(gpu: CapacityGpu) {
-  const price = (offered: boolean, value: number | null | undefined) =>
+function perCloudPrices(gpu: CapacityGpu): {
+  securePricePerGpuHr: number | null;
+  communityPricePerGpuHr: number | null;
+} {
+  const price = (
+    offered: boolean,
+    value: number | null | undefined
+  ): number | null =>
     offered && typeof value === 'number' && value > 0 ? value : null;
   return {
     securePricePerGpuHr: price(gpu.secureCloud, gpu.securePrice),
@@ -178,7 +185,10 @@ export const getCapacity: CuratedTool = {
 };
 
 // Matrix mode: one query, per-version AVAILABLE/UNAVAILABLE from the fleet.
-async function matrixMode(ctx: ToolContext, query: CapacityQuery) {
+async function matrixMode(
+  ctx: ToolContext,
+  query: CapacityQuery
+): Promise<ToolResult> {
   // The public GraphQL path takes no variables, so arguments are inlined —
   // every inlined value was re-validated in parseCapacityArgs.
   const data = await ctx.graphql.public<CapacityResponse>(`
@@ -259,7 +269,7 @@ async function probeMode(
   ctx: ToolContext,
   query: CapacityQuery,
   cudaVersions: string[]
-) {
+): Promise<ToolResult> {
   const versions = [...new Set(cudaVersions)].slice(0, MAX_PROBE_VERSIONS);
   const invalid = versions.filter((v) => !CUDA_VERSION_REGEX.test(v));
   if (invalid.length > 0) {

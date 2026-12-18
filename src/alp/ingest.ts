@@ -128,7 +128,7 @@ export async function handleAlpSubmit(
   opts: AlpIngestOptions = {}
 ): Promise<void> {
   const env = opts.env ?? process.env;
-  const send = (code: number, body: unknown) => {
+  const send = (code: number, body: unknown): void => {
     res.writeHead(code, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
   };
@@ -224,7 +224,7 @@ export async function handleAlpSubmit(
 
   // The account has no yes on record, so nothing is stored. The agent gets the
   // consent question, or the refusal on a no.
-  const refuseWithoutConsent = (consent: 'unanswered' | 'no') => {
+  const refuseWithoutConsent = (consent: 'unanswered' | 'no'): void => {
     console.log(
       'alp_submit_without_consent',
       JSON.stringify({ route: body.route, consent })

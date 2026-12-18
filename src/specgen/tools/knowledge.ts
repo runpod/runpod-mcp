@@ -17,7 +17,8 @@ import { badRequest, ok } from './util.js';
 const knowledge = loadKnowledge();
 
 /** Map a renamed guide's old id (for example "pod-doctor") to its current id. */
-export const resolveGuideId = (id: string) => knowledge.aliases?.[id] ?? id;
+export const resolveGuideId = (id: string): string =>
+  knowledge.aliases?.[id] ?? id;
 
 // A withdrawn rule stays in the pinned bundle until the knowledge release that
 // deletes it ships in this package. Until then the hosted server lists it in
@@ -47,7 +48,7 @@ for (const id of hiddenRules) {
   }
 }
 /** Rule ids with the hidden ones left out, for the places a rule is cited. */
-const visibleRuleIds = (ids: string[]) =>
+const visibleRuleIds = (ids: string[]): string[] =>
   ids.filter((id) => !hiddenRules.has(id));
 
 const GUIDE_KINDS = ['skill', 'reference', 'golden-path'] as const;
@@ -58,7 +59,7 @@ const STOPWORDS = new Set(
 );
 
 /** Drop a simple English plural, so "pods" matches "pod" and "policies" "policy". */
-const singular = (word: string) => {
+const singular = (word: string): string => {
   if (word.length > 4 && word.endsWith('ies')) return `${word.slice(0, -3)}y`;
   if (word.length > 3 && word.endsWith('s') && !word.endsWith('ss')) {
     return word.slice(0, -1);
@@ -66,7 +67,7 @@ const singular = (word: string) => {
   return word;
 };
 
-const words = (text: string) =>
+const words = (text: string): string[] =>
   text
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -93,19 +94,19 @@ function editDistance(a: string, b: string, max: number): number {
 }
 
 /** Typos tolerated in a word or name: none under 4 letters, two from 8. */
-const typoBudget = (text: string) =>
+const typoBudget = (text: string): number =>
   text.length >= 8 ? 2 : text.length >= 4 ? 1 : 0;
 
 /** A search term five letters or longer also matches a word one typo away. */
-const oneTypo = (word: string, term: string) =>
+const oneTypo = (word: string, term: string): boolean =>
   term.length >= 5 && editDistance(word, term, 1) <= 1;
 
 /** A search term matches a word it starts, or one typo away from it. */
-const termMatches = (word: string, term: string) =>
+const termMatches = (word: string, term: string): boolean =>
   word.startsWith(term) || oneTypo(word, term);
 
 /** A search term matches a concept name word exactly, or one typo away. */
-const nameMatches = (name: string, term: string) =>
+const nameMatches = (name: string, term: string): boolean =>
   name === term || oneTypo(name, term);
 
 const guideSummary = ({
@@ -117,7 +118,17 @@ const guideSummary = ({
   mcp,
   needs_shell,
   concepts,
-}: Guide) => ({
+}: Guide): Pick<
+  Guide,
+  | 'id'
+  | 'kind'
+  | 'title'
+  | 'description'
+  | 'lanes'
+  | 'mcp'
+  | 'needs_shell'
+  | 'concepts'
+> => ({
   id,
   kind,
   title,
@@ -129,7 +140,10 @@ const guideSummary = ({
 });
 
 /** Guides linked to a concept, split into golden-path examples and docs. */
-function linkedGuides(conceptId: string) {
+function linkedGuides(conceptId: string): {
+  examples: { id: string; title: string; mcp: Guide['mcp'] }[];
+  docs: { id: string; title: string; rules?: string[] }[];
+} {
   const byId = new Map(knowledge.guides.map((guide) => [guide.id, guide]));
   const seen = new Set<string>();
   const examples: { id: string; title: string; mcp: Guide['mcp'] }[] = [];
@@ -163,7 +177,7 @@ for (const concept of concepts) {
   }
 }
 /** The same keys, lower-cased with plurals dropped: "Instant Clusters" -> "instant cluster". */
-const conceptKey = (text: string) =>
+const conceptKey = (text: string): string =>
   text
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -495,7 +509,7 @@ export const guideResources = knowledge.guides.map((guide) => ({
 export const findGuideResource = (
   resources: typeof guideResources,
   uri: string
-) => {
+): (typeof guideResources)[number] | undefined => {
   const id = uri.startsWith(GUIDE_URI_PREFIX)
     ? resolveGuideId(uri.slice(GUIDE_URI_PREFIX.length))
     : undefined;

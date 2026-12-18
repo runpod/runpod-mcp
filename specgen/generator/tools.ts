@@ -74,7 +74,7 @@ export interface SpecDocument {
   };
 }
 
-const prose = (value: string) => value.replaceAll('RunPod', 'Runpod');
+const prose = (value: string): string => value.replaceAll('RunPod', 'Runpod');
 const schemaMaps = new Set([
   'properties',
   'patternProperties',
@@ -96,7 +96,7 @@ const schemaChildren = new Set([
   'else',
 ]);
 
-const joinAddress = (parent: string, name: string) =>
+const joinAddress = (parent: string, name: string): string =>
   parent ? `${parent}.${name}` : name;
 
 function childAddress(key: string, address: string): string {
@@ -178,7 +178,9 @@ const UNICODE_PROPERTY_ESCAPE = /\\[pP]\{/;
 // QUEUE create-endpoint under MCP_SCHEMA_VALIDATION=enforce. Moving the
 // conditional into an `allOf` member means the same thing in JSON Schema and
 // Ajv evaluates it correctly; tests/specgen-spec-examples.test.ts pins it.
-function wrapConditionalBesideUnevaluated(schema: Record<string, unknown>) {
+function wrapConditionalBesideUnevaluated(
+  schema: Record<string, unknown>
+): void {
   if (!('if' in schema) || !('unevaluatedProperties' in schema)) return;
   const conditional: Record<string, unknown> = {};
   for (const key of ['if', 'then', 'else']) {
@@ -376,7 +378,7 @@ const SCHEMA_PREFIX = '#/components/schemas/';
 
 function compositionOnlyDefs(spec: SpecDocument): Set<string> {
   const uses = new Map<string, { allOf: number; other: number }>();
-  const note = (ref: unknown, inAllOf: boolean) => {
+  const note = (ref: unknown, inAllOf: boolean): void => {
     if (typeof ref !== 'string' || !ref.startsWith(SCHEMA_PREFIX)) return;
     const name = pointerName(ref, SCHEMA_PREFIX);
     const use = uses.get(name) ?? { allOf: 0, other: 0 };
@@ -384,7 +386,7 @@ function compositionOnlyDefs(spec: SpecDocument): Set<string> {
     else use.other += 1;
     uses.set(name, use);
   };
-  const walk = (node: unknown, inAllOf: boolean) => {
+  const walk = (node: unknown, inAllOf: boolean): void => {
     if (Array.isArray(node)) {
       for (const child of node) walk(child, inAllOf);
       return;
@@ -553,7 +555,7 @@ const API_PAGING_PROSE: [RegExp, string][] = [
     'Records are $1.',
   ],
 ];
-const withoutPagingProse = (text: string) =>
+const withoutPagingProse = (text: string): string =>
   API_PAGING_PROSE.reduce(
     (out, [pattern, replacement]) => out.replace(pattern, replacement),
     text

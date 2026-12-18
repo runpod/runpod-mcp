@@ -184,7 +184,7 @@ export function buildHubEnv(
 // '12.10' > '12.9'). The console submits this as minCudaVersion.
 export function minCudaVersion(versions: string[] | undefined): string | null {
   if (!versions || versions.length === 0) return null;
-  const compare = (a: string, b: string) => {
+  const compare = (a: string, b: string): number => {
     const pa = a.split('.').map(Number);
     const pb = b.split('.').map(Number);
     for (let i = 0; i < Math.max(pa.length, pb.length); i++) {

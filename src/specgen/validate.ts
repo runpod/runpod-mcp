@@ -190,7 +190,12 @@ export function schemaViolations(
 // recovery hint (server.ts), so it is not repeated here.
 export const INVALID_ARGUMENTS_HINT = 'Fix the listed fields and call again.';
 
-export function invalidArgumentsPayload(violations: SchemaViolation[]) {
+export function invalidArgumentsPayload(violations: SchemaViolation[]): {
+  error: string;
+  code: string;
+  fields: { path: string; problem: string; allowed?: unknown[] }[];
+  hint: string;
+} {
   return {
     error: 'Invalid arguments',
     code: 'invalid_arguments',

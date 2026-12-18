@@ -49,7 +49,10 @@ export interface McpClient {
 // The local stdio config: Runpod's MCP server runs via npx and reads the API
 // key from the environment. VS Code's `servers` map requires an explicit
 // transport type for stdio servers (mcpServers-style clients infer it).
-function localServerConfig(apiKey: string, serverProperty: string) {
+function localServerConfig(
+  apiKey: string,
+  serverProperty: string
+): Record<string, unknown> {
   const config = {
     command: 'npx',
     args: ['-y', NPM_PACKAGE],
@@ -65,7 +68,7 @@ function hostedServerConfig(
   strategy: 'http' | 'mcp-remote',
   serverProperty: string,
   url: string
-) {
+): Record<string, unknown> {
   if (strategy === 'mcp-remote') {
     return { command: 'npx', args: ['-y', 'mcp-remote', url] };
   }
@@ -748,7 +751,7 @@ export function describeCommand(binary: string, args: string[]): string {
   // holds a metacharacter — so quoting on whitespace alone handed the user a command
   // broken by the very character that triggered the refusal: with a URL override, a
   // bare `?a=1&b=2` makes cmd.exe split `&b=2` into a second command.
-  const quote = (s: string) =>
+  const quote = (s: string): string =>
     /\s/.test(s) || CMD_META.test(s) ? `"${s}"` : s;
   return [binary, ...args].map(quote).join(' ');
 }
@@ -1408,7 +1411,7 @@ export function opencodeConfigPath(): string {
 // opencode's MCP entries live under `mcp` with their own schema: `type`
 // remote/local, `command` as one array, `environment` instead of `env`. A
 // remote entry needs no auth block: opencode runs the OAuth sign-in itself.
-function opencodeServerValue(mode: AddMode) {
+function opencodeServerValue(mode: AddMode): Record<string, unknown> {
   return mode.kind === 'local'
     ? {
         type: 'local',

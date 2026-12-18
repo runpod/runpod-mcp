@@ -161,7 +161,8 @@ export const defaultCredentialChecker: CredentialCheckerHandle =
     confirmUrl: () => `${sdkBase(process.env)}/v2/account`,
   });
 
-const sameHost = (a: string, b: string) => normalizeUrl(a) === normalizeUrl(b);
+const sameHost = (a: string, b: string): boolean =>
+  normalizeUrl(a) === normalizeUrl(b);
 
 // Hosts that are the same backend under a different name. `v2-rest.runpod.io`
 // served as the REST v2 default before `api.runpod.io` became canonical, and a
@@ -280,9 +281,7 @@ const BODY_TOO_LARGE = Symbol('body_too_large');
 // 4mb limit — without the cap an unauthenticated caller could stream unbounded
 // bytes into memory, and reading before the content-type check let a slow
 // non-JSON upload hold the request slot open.
-async function readJsonBody(
-  req: IncomingMessage
-): Promise<unknown | typeof BODY_TOO_LARGE> {
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const existing = (req as { body?: unknown }).body;
   if (existing !== undefined) return existing;
   const declared = Number(req.headers['content-length']);

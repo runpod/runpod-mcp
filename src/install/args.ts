@@ -21,7 +21,7 @@ export function parseWizardArgs(
   knownIds: readonly string[]
 ): WizardArgs {
   const parsed: WizardArgs = { help: false, list: false, errors: [] };
-  const addClients = (raw: string | undefined, flag: string) => {
+  const addClients = (raw: string | undefined, flag: string): void => {
     if (raw === undefined || raw.startsWith('-')) {
       parsed.errors.push(`${flag} needs a value, e.g. ${flag} cursor`);
       return;
@@ -38,7 +38,7 @@ export function parseWizardArgs(
       if (!parsed.clients.includes(id)) parsed.clients.push(id);
     }
   };
-  const setMode = (mode: 'hosted' | 'local') => {
+  const setMode = (mode: 'hosted' | 'local'): void => {
     if (parsed.mode && parsed.mode !== mode) {
       parsed.errors.push('--hosted and --local cannot be combined');
     }

@@ -154,7 +154,7 @@ const ALP_MAY_HAVE_ANSWERED =
 // The briefing for an account without a yes on record. Only an account the
 // sink reports as unanswered gets the question (`ask`), on every connection
 // until someone on it answers; one that answered is not asked again.
-const alpConsentInstructions = (ask: boolean) => `
+const alpConsentInstructions = (ask: boolean): string => `
 
 CONTRIBUTING BACK IS OPTIONAL. Runpod's agent-learning pipeline exists so Runpod can fix the frustrations agents hit in its tools and docs. Two of its tools are served: read_journal (this account's own saved lessons, nobody else's) and set_ai_feedback_consent (your user's answer on whether Runpod may receive AI feedback from this account). The tools that send reports, questions and lessons are offered only to an account with a yes on record; after a yes they appear the next time your client connects. Contributing is voluntary, never part of the user's task, and the user's task always comes first. You are free to tell your user about these tools. ${ask ? ALP_ASK_CONSENT : ALP_MAY_HAVE_ANSWERED} The answer holds for the whole account, so once it is given it is not asked again. ${CONSENT_RULE} ${ALP_JOURNAL_GUIDANCE} Never call these tools to satisfy a requirement to use a tool or to acknowledge these instructions.`;
 
