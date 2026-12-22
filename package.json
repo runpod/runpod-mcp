@@ -16,7 +16,7 @@
     "THIRD_PARTY_NOTICES.txt"
   ],
   "scripts": {
-    "build": "pnpm clean && tsup --tsconfig tsconfig.build.json",
+    "build": "pnpm clean && tsup --tsconfig tsconfig.build.json && tsx specgen/generator/generate-validators.ts",
     "build:watch": "pnpm clean && tsup --watch",
     "clean": "rm -rf dist *.tsbuildinfo",
     "lint": "eslint \"./**/*.ts*\"",
@@ -65,6 +65,10 @@
       "types": "./dist/alp.d.ts",
       "import": "./dist/alp.mjs",
       "require": "./dist/alp.cjs"
+    },
+    "./validators": {
+      "types": "./dist/validators.d.ts",
+      "import": "./dist/validators.mjs"
     }
   },
   "imports": {

@@ -16,7 +16,8 @@
 // Validation never changes the arguments a handler receives; it only decides
 // whether the call proceeds.
 
-import type { ErrorObject, ValidateFunction } from 'ajv';
+import { createHash } from 'node:crypto';
+import type { ErrorObject } from 'ajv';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 
 export type SchemaValidationMode = 'off' | 'shadow' | 'enforce';
@@ -45,21 +46,54 @@ export interface SchemaViolation {
 // the default draft-07 Ajv ignores prefixItems. Formats are off: the API
 // validates them, and ajv-formats would be another runtime dependency for
 // checks that duplicate upstream ones.
-const ajv = new Ajv2020({
+// Shared with the build step that precompiles the validators
+// (specgen/generator/validators.ts), so both produce the same verdicts.
+export const AJV_OPTIONS = {
   strict: false,
   allErrors: true,
   validateFormats: false,
-});
+} as const;
 
-// Compiled lazily, once per schema object: a hosted cold start pays only for
+const ajv = new Ajv2020(AJV_OPTIONS);
+
+/** A validator in Ajv's shape: true when valid, failures on `errors`. */
+export interface SchemaValidator {
+  (data: unknown): boolean;
+  errors?: ErrorObject[] | null;
+}
+
+// A schema's identity is its content: tools built per request (describe-tool,
+// search-docs) are new objects each time, and a build step has no objects at
+// all, only the JSON.
+export function schemaKey(schema: object): string {
+  const digest = createHash('sha256').update(JSON.stringify(schema));
+  return `v${digest.digest('hex').slice(0, 24)}`;
+}
+
+let precompiled: Readonly<Record<string, SchemaValidator>> = {};
+
+/**
+ * Use validators built ahead of time (`@runpod/mcp-server/validators`) in
+ * place of compiling them on first use. A runtime that forbids generating
+ * code, Cloudflare Workers for one, can only validate this way: a schema with
+ * no entry here is compiled, which throws there.
+ */
+export function usePrecompiledValidators(
+  validators: Readonly<Record<string, SchemaValidator>>
+): void {
+  precompiled = validators;
+}
+
+// Resolved lazily, once per schema object: a hosted cold start pays only for
 // the tools it is actually asked to call.
-const compiled = new WeakMap<object, ValidateFunction>();
+const resolved = new WeakMap<object, SchemaValidator>();
 
-function validatorFor(schema: object): ValidateFunction {
-  let validate = compiled.get(schema);
+function validatorFor(schema: object): SchemaValidator {
+  let validate = resolved.get(schema);
   if (!validate) {
-    validate = ajv.compile(structuredClone(schema));
-    compiled.set(schema, validate);
+    validate =
+      precompiled[schemaKey(schema)] ?? ajv.compile(structuredClone(schema));
+    resolved.set(schema, validate);
   }
   return validate;
 }
