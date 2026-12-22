@@ -13,12 +13,14 @@ import { createHash, randomBytes } from 'node:crypto';
 
 // Per-process salt: caller ids correlate within an instance's log window but
 // cannot be joined across instances or replayed offline against a key list.
-const SALT = randomBytes(16).toString('hex');
+// Drawn on first use: Cloudflare Workers refuses random values while a module
+// loads.
+let salt: string | undefined;
 
 export function callerId(token: string | undefined): string {
   if (!token) return 'anonymous';
   return createHash('sha256')
-    .update(SALT)
+    .update((salt ??= randomBytes(16).toString('hex')))
     .update(token)
     .digest('hex')
     .slice(0, 12);

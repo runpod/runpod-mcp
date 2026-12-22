@@ -94,6 +94,25 @@ export const curatedTools: CuratedTool[] = [
   ...knowledgeTools,
 ];
 
+/**
+ * The input schema of every tool whose calls are checked against it
+ * (src/specgen/validate.ts), on either profile. The build precompiles a
+ * validator for each. The ALP tools are left out: their arguments are never
+ * checked (`lenientArguments`).
+ */
+export function validatedInputSchemas(): object[] {
+  const noSearch: SearchFn = () =>
+    Promise.reject(new Error('not a served tool'));
+  return [
+    ...generatedTools,
+    ...curatedTools,
+    listPublicEndpointsTextOnly,
+    ...podTransitionTools,
+    createSearchDocsTool(noSearch),
+    createDescribeTool(() => []),
+  ].map((tool) => tool.inputSchema);
+}
+
 // Usage briefing delivered to connecting agents at initialize (the MCP
 // `instructions` field). The official server ships one; agents without it
 // tend to answer account questions from memory instead of calling tools.

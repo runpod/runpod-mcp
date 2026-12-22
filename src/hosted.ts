@@ -6,3 +6,7 @@ export { handleAlpSubmit } from './alp/ingest.js';
 export { handleAlpJournalRead } from './alp/read.js';
 export { handleSearch } from './search/route.js';
 export { DIRECTORY_PATH } from './specgen/profile.js';
+export {
+  usePrecompiledValidators,
+  type SchemaValidator,
+} from './specgen/validate.js';

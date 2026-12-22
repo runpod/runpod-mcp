@@ -146,3 +146,4 @@ vite.config.ts.timestamp-*
 
 # eval run artifacts (evals/tests, evals/tools, evals/*.yaml are the committed suite)
 /evals/out/
+.validators-test-*

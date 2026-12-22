@@ -34,6 +34,8 @@ Every tool call is checked against the tool's full input schema, the same schema
 
 Shadow is the default because the vendored OpenAPI spec can be stricter than the live API, and a call the API accepts must not be blocked by this server. Read the `schema_violation` lines before switching to `enforce`. A violation on a call that succeeded upstream points at a spec mismatch, to fix in the spec patch layer in runpod/js-sdk (`packages/typescript-api-sdk/scripts/fix_spec.py`). The fix reaches this server when it moves to the SDK release that contains it and regenerates the tools. A `null` sent for an optional argument, at any depth, counts as omitted, as do the empty optional query parameters the server already drops. Formats are not checked here; the API checks them. The ALP write tools, which never return an error by design, are not checked.
 
+The server compiles each schema's validator the first time a tool is called. A runtime that forbids generating code, Cloudflare Workers for one, cannot do that, so the build also ships the validators precompiled as `@runpod/mcp-server/validators`. A host on such a runtime passes them to `usePrecompiledValidators` (from `@runpod/mcp-server/hosted`) before it handles a request. The verdicts are the same either way.
+
 ## Serverless endpoint types and autoscaling
 
 `create-endpoint` takes a `body` object matching the REST v2 schema. Set
