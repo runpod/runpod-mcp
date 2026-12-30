@@ -87,6 +87,23 @@ test('instructions direct agents to the runpod-mcp playbook before acting', () =
   assert.doesNotMatch(SERVER_INSTRUCTIONS, /runpod:\/\/skills\//);
 });
 
+// Clients cut long instructions short (Claude Code kept about 4,500 characters
+// when this was written). An agent that never saw the base URL guessed an old
+// one, blamed the user's API key and asked for a new key three times, so the
+// URLs and the key check must come first.
+test('instructions state the API base URLs and the key check before any client cuts them off', () => {
+  const kept = SERVER_INSTRUCTIONS.slice(0, 2000);
+  for (const text of [
+    'https://api.runpod.io/v2 ',
+    'https://api.runpod.ai/v2/{endpointId}/run',
+    'Authorization: Bearer',
+    'https://rest.runpod.io/v1 is retired',
+    'GET https://api.runpod.io/v2/account',
+    '200 or 403 means the key works',
+  ])
+    assert.ok(kept.includes(text), `missing from the first 2,000: ${text}`);
+});
+
 // The plugin recommendation is worth pinning: a silent drop would leave agents
 // with no way to learn the runpodctl/flash/golden-path lanes this server's
 // resources deliberately omit. It names the repo rather than an install command
